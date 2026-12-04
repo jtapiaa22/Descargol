@@ -44,6 +44,7 @@ if (-not (Test-Path (Join-Path $Raiz 'keystore.properties'))) {
 
 # --- token
 $token = $env:GH_TOKEN_DESCARGOL
+if (-not $token) { $token = [Environment]::GetEnvironmentVariable('GH_TOKEN_DESCARGOL', 'User') }  # consola abierta antes de crear la variable
 if (-not $token) { $token = $env:GH_TOKEN }
 if (-not $token -and -not $Simular) { Fallar 'Falta la variable de entorno GH_TOKEN_DESCARGOL (o GH_TOKEN).' }
 $headers = @{
