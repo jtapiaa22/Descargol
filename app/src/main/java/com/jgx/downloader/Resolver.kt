@@ -117,6 +117,7 @@ object Resolver {
      */
     fun findInHtml(html: String, base: String): String? {
         Regex("https?://download\\d*\\.mediafire\\.com/[^\"'\\s<>]+").find(html)?.let { return htmlDecode(it.value) }
+        mediafireButton(html, base)?.let { return it }
         Regex("<meta[^>]+http-equiv\\s*=\\s*[\"']?refresh[\"']?[^>]*content\\s*=\\s*[\"']\\s*\\d+\\s*;\\s*url\\s*=\\s*([^\"'>]+)",
             RegexOption.IGNORE_CASE).find(html)?.let { return abs(base, htmlDecode(it.groupValues[1].trim())) }
         Regex("window\\.location(?:\\.href)?\\s*=\\s*([\"'])(https?://.+?)\\1").find(html)?.let {
@@ -126,6 +127,26 @@ object Resolver {
             .findAll(html).map { abs(base, htmlDecode(it.groupValues[1])) }.distinct().toList()
         if (apks.size == 1) return apks[0]
         return null
+    }
+
+    /**
+     * Mediafire ya no pone el enlace directo en la primera página: el botón "downloadButton" lleva a la
+     * misma página con un parámetro dkey, y recién esa trae download*.mediafire.com. A veces el enlace
+     * viene en base64 en data-scrambled-url.
+     */
+    private fun mediafireButton(html: String, base: String): String? {
+        if (!base.contains("mediafire.com")) return null
+        val tag = Regex("<a\\b[^>]*\\bid=\"downloadButton\"[^>]*>").find(html)?.value ?: return null
+        Regex("data-scrambled-url=\"([^\"]+)\"").find(tag)?.let {
+            try {
+                val decoded = String(android.util.Base64.decode(it.groupValues[1], android.util.Base64.DEFAULT))
+                if (decoded.startsWith("http")) return decoded
+            } catch (_: Exception) {
+            }
+        }
+        val href = Regex("\\bhref=\"([^\"]+)\"").find(tag)?.groupValues?.get(1) ?: return null
+        val url = abs(base, htmlDecode(href))
+        return if (url.startsWith("http") && url != base) url else null
     }
 
     private fun abs(base: String, href: String) = try { URL(URL(base), href).toString() } catch (_: Exception) { href }

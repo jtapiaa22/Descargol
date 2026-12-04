@@ -120,10 +120,13 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ teclado
 
     private fun buildKeypad(rowDp: Int) {
+        keypad.clipChildren = false
+        (keypad.parent as? android.view.ViewGroup)?.clipChildren = false
         val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "IR"))
         for (r in rows) {
             val row = LinearLayout(this)
             row.orientation = LinearLayout.HORIZONTAL
+            row.clipChildren = false // que el zoom de la tecla enfocada no se corte en los bordes
             keypad.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, rowDp)))
             for (k in r) {
                 val b = Button(this, null, 0, R.style.Key)
