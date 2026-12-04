@@ -1,6 +1,6 @@
 import sys, math
 from PIL import Image, ImageDraw, ImageFont
-out, mode = sys.argv[1], sys.argv[2]   # mode: full | fg | glyph (sin fondo ni marca)
+out, mode = sys.argv[1], sys.argv[2]   # mode: full | fg | glyph (sin fondo ni marca) | ball (solo la pelota)
 S = 4; N = 1024 * S
 BG_TOP, BG_BOT = (16, 30, 70), (8, 15, 38)
 NAVY = (12, 24, 58); WHITE = (244, 247, 255)
@@ -49,6 +49,16 @@ mask = Image.new("L", (N, N), 0)
 ImageDraw.Draw(mask).ellipse([P(cx - R, cy - R), P(cx + R, cy + R)], fill=255)
 img.paste(ball, (0, 0), mask)
 d.ellipse([P(cx - R - 6, cy - R - 6), P(cx + R + 6, cy + R + 6)], outline=(150, 200, 255), width=8 * S)
+
+# solo la pelota (puntero del navegador en TV): borde oscuro para que se vea sobre páginas blancas
+if mode == "ball":
+    b = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+    b.paste(ball, (0, 0), mask)
+    bd2 = ImageDraw.Draw(b)
+    bd2.ellipse([P(cx - R - 10, cy - R - 10), P(cx + R + 10, cy + R + 10)], outline=(150, 200, 255), width=10 * S)
+    bd2.ellipse([P(cx - R - 22, cy - R - 22), P(cx + R + 22, cy + R + 22)], outline=NAVY, width=14 * S)
+    e = R + 30
+    b.crop((*P(cx - e, cy - e), *P(cx + e, cy + e))).resize((96, 96), Image.LANCZOS).save(out); print("ok", out); sys.exit(0)
 
 # bandeja de descarga
 w = 58 * S

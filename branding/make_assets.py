@@ -22,7 +22,7 @@ for d, k in {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}.item
 os.makedirs(os.path.join(res, "drawable-nodpi"), exist_ok=True)
 full.resize((192, 192), Image.LANCZOS).save(os.path.join(res, "drawable-nodpi", "logo.webp"), "WEBP", quality=92)
 
-# --- banner de Android TV (320x180): figura grande a la izquierda, nombre a la derecha
+# --- banner de Android TV (en nodpi a 640x360: en equipos mdpi un banner xhdpi se achica a 160x90 y el launcher lo estira borroso): figura grande a la izquierda, nombre a la derecha
 glyph_p = os.path.join(tmp, "glyph.png")
 subprocess.check_call([sys.executable, "-I", os.path.join(here, "draw_icon.py"), glyph_p, "glyph"])
 glyph = Image.open(glyph_p).convert("RGBA")
@@ -46,5 +46,12 @@ ty = H // 2 - int(size * S * 0.78)
 d.text((tx, ty), "Descar", font=f1, fill=(255, 255, 255))
 d.text((tx + d.textlength("Descar", font=f1), ty), "gol", font=f1, fill=(61, 165, 255))
 d.text((tx + 2 * S, ty + int(size * S * 1.25)), "by TADevStudio", font=f2, fill=(150, 175, 230))
-b.convert("RGB").resize((320, 180), Image.LANCZOS).save(os.path.join(res, "drawable-xhdpi", "banner.png"), optimize=True)
+b.convert("RGB").resize((640, 360), Image.LANCZOS).save(os.path.join(res, "drawable-nodpi", "banner.webp"), "WEBP", quality=92)
+old = os.path.join(res, "drawable-xhdpi", "banner.png")
+if os.path.exists(old): os.remove(old)
+
+# --- puntero del navegador en TV
+ball_p = os.path.join(tmp, "ball.png")
+subprocess.check_call([sys.executable, "-I", os.path.join(here, "draw_icon.py"), ball_p, "ball"])
+Image.open(ball_p).save(os.path.join(res, "drawable-nodpi", "cursor_ball.webp"), "WEBP", lossless=True)
 print("assets ok")

@@ -66,7 +66,13 @@ class MainActivity : Activity() {
             (findViewById<View>(R.id.panelSide).layoutParams as LinearLayout.LayoutParams).topMargin =
                 Ui.dp(this, 20)
         }
-        buildKeypad(if (wide) 50 else 58)
+        // En TV/monitor el teclado se estira para aprovechar la altura de la pantalla.
+        val rowDp = if (wide) ((resources.configuration.screenHeightDp - 320) / 4).coerceIn(50, 84) else 58
+        if (rowDp >= 64) {
+            codeDisplay.layoutParams.height = Ui.dp(this, 80)
+            codeDisplay.textSize = 44f
+        }
+        buildKeypad(rowDp)
 
         // Pegar: pensado para celulares; en Android TV casi nunca hay algo en el portapapeles.
         val btnPaste = findViewById<Button>(R.id.btnPaste)
@@ -131,10 +137,11 @@ class MainActivity : Activity() {
             for (k in r) {
                 val b = Button(this, null, 0, R.style.Key)
                 b.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                    val m = Ui.dp(this@MainActivity, 5); setMargins(m, m, m, m)
+                    val m = Ui.dp(this@MainActivity, if (rowDp >= 64) 8 else 5); setMargins(m, m, m, m)
                 }
                 b.text = k
                 b.isAllCaps = false
+                if (rowDp >= 64) b.textSize = minOf(34f, rowDp * 0.42f)
                 when (k) {
                     "⌫" -> {
                         b.text = ""
