@@ -34,7 +34,8 @@ Write-Host "Versión $version (versionCode $code)"
 # --- notas
 $notasPath = Join-Path $Raiz "docs\novedades\$tag.md"
 if (-not (Test-Path $notasPath)) { Fallar "Faltan las novedades: creá docs\novedades\$tag.md" }
-$notas = Get-Content -Raw -Encoding UTF8 $notasPath
+# ReadAllText y no Get-Content: en PowerShell 5.1 ConvertTo-Json serializa también las propiedades PS del string.
+$notas = [IO.File]::ReadAllText($notasPath, [Text.Encoding]::UTF8).Trim()
 
 # --- firma: nunca publicar con la clave de debug
 if (-not (Test-Path (Join-Path $Raiz 'keystore.properties'))) {
