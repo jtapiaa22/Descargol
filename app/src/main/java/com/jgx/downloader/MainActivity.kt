@@ -2,7 +2,10 @@ package com.jgx.downloader
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
@@ -64,6 +67,17 @@ class MainActivity : Activity() {
                 Ui.dp(this, 20)
         }
         buildKeypad(if (wide) 50 else 58)
+
+        // Pegar: pensado para celulares; en Android TV casi nunca hay algo en el portapapeles.
+        val btnPaste = findViewById<Button>(R.id.btnPaste)
+        val isTv = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+        if (isTv || !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) {
+            btnPaste.visibility = View.GONE
+        } else {
+            btnPaste.setOnClickListener { paste() }
+            Ui.zoomOnFocus(btnPaste)
+        }
+        codeDisplay.setOnLongClickListener { paste(); true }
 
         tabCode.setOnClickListener { setMode(false) }
         tabUrl.setOnClickListener { setMode(true) }
@@ -174,6 +188,45 @@ class MainActivity : Activity() {
             if (f != null && f.parent === recentList) { f.performLongClick(); return true }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** Pega un código o un enlace desde el portapapeles y elige la pestaña que corresponde. */
+    private fun paste() {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString()?.trim() else null
+        if (text.isNullOrEmpty()) { Ui.toast(this, "El portapapeles está vacío"); return }
+
+        val found = parseClipboard(text)
+        when {
+            found == null -> Ui.toast(this, "Lo copiado no es un código ni un enlace")
+            Resolver.isCode(found) -> {
+                setMode(false)
+                code.setLength(0); code.append(found); renderCode()
+                Ui.toast(this, "Código $found pegado. Tocá Ir.")
+            }
+            else -> {
+                setMode(true)
+                urlInput.setText(found)
+                urlInput.setSelection(found.length)
+            }
+        }
+    }
+
+    /** Devuelve un código (solo números) o una URL a partir del texto copiado; null si no hay nada útil. */
+    private fun parseClipboard(text: String): String? {
+        // aftv.news/12345 → código
+        Regex("aftv\\.news/(\\d{1,12})\\b", RegexOption.IGNORE_CASE).find(text)?.let { return it.groupValues[1] }
+        // "12 345" o "12345" → código
+        val compact = text.replace(Regex("\\s"), "")
+        if (compact.matches(Regex("\\d{1,12}"))) return compact
+        // enlace
+        Regex("https?://\\S+", RegexOption.IGNORE_CASE).find(text)?.let { return it.value.trimEnd('.', ',', ')', ']') }
+        if (!text.contains(' ') && Resolver.normalizeUrl(text) != null && text.contains('.')) return text
+        // un único número dentro de un texto ("Código: 12345")
+        val runs = Regex("\\d{3,12}").findAll(text).map { it.value }.toList()
+        if (runs.size == 1) return runs[0]
+        return null
     }
 
     private fun setMode(url: Boolean) {
