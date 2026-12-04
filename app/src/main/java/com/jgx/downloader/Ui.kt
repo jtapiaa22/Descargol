@@ -1,0 +1,64 @@
+package com.jgx.downloader
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.text.format.DateUtils
+import android.view.View
+import android.widget.Toast
+import java.io.File
+import java.util.Locale
+
+object Ui {
+    fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+
+    fun dp(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()
+
+    /** Pequeño "zoom" al enfocar con el control remoto. */
+    fun zoomOnFocus(vararg views: View, scale: Float = 1.05f) {
+        for (v in views) {
+            v.setOnFocusChangeListener { x, has ->
+                val s = if (has) scale else 1f
+                x.animate().scaleX(s).scaleY(s).setDuration(120).start()
+            }
+        }
+    }
+
+    fun size(bytes: Long): String {
+        if (bytes < 0) return "?"
+        if (bytes < 1024) return "$bytes B"
+        val units = arrayOf("KB", "MB", "GB")
+        var v = bytes / 1024.0
+        var i = 0
+        while (v >= 1024 && i < units.size - 1) { v /= 1024; i++ }
+        return String.format(Locale.US, if (v < 10) "%.1f %s" else "%.0f %s", v, units[i])
+    }
+
+    fun ago(time: Long): String =
+        DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+
+    fun duration(sec: Long): String = if (sec >= 3600) String.format(Locale.US, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
+    else String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
+
+    fun openFile(act: Activity, f: File) {
+        if (f.name.endsWith(".apk", true)) {
+            Installer.install(act, f); return
+        }
+        try {
+            act.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(ApkProvider.uriFor(f), ApkProvider.mime(f.name))
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        } catch (_: Exception) {
+            toast(act, "No hay ninguna app para abrir este tipo de archivo")
+        }
+    }
+
+    fun launchApp(act: Activity, pkg: String) {
+        val pm = act.packageManager
+        val i = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg)
+        if (i == null) toast(act, "La app no tiene pantalla de inicio")
+        else try { act.startActivity(i) } catch (_: Exception) { toast(act, "No se pudo abrir la app") }
+    }
+}

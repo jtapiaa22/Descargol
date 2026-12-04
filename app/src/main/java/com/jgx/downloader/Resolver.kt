@@ -1,0 +1,137 @@
+package com.jgx.downloader
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URL
+
+/** Convierte lo que escribe el usuario (código o URL) en un enlace descargable. */
+object Resolver {
+
+    class NotFound(msg: String) : IOException(msg)
+
+    fun isCode(s: String) = s.trim().matches(Regex("\\d{1,12}"))
+
+    /** Normaliza una URL escrita a mano ("ejemplo.com/x" → "http://ejemplo.com/x"). */
+    fun normalizeUrl(input: String): String? {
+        val s = input.trim()
+        if (s.isEmpty()) return null
+        val withScheme = if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(s)) s else "http://$s"
+        return try {
+            val u = URL(withScheme)
+            if (u.protocol != "http" && u.protocol != "https") null
+            else if (u.host.isNullOrEmpty() || !u.host.contains('.') && u.host != "localhost") null
+            else withScheme
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Resuelve un código de AFTVnews leyendo la página intermedia de redirección. */
+    fun resolveCode(code: String): String {
+        val (html, finalUrl) = try {
+            Net.getText("http://aftv.news/${code.trim()}")
+        } catch (e: Net.HttpError) {
+            if (e.code == 404) throw NotFound("El código ${code.trim()} no existe") else throw e
+        }
+        val host = try { URL(finalUrl).host.lowercase() } catch (_: Exception) { "" }
+        // Si el acortador ya nos llevó fuera de AFTVnews, ese es el destino.
+        if (host.isNotEmpty() && !host.endsWith("aftv.news") && !host.endsWith("aftvnews.com")) return finalUrl
+
+        val title = Regex("<title>([^<]*)</title>", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1) ?: ""
+        if (title.trim().startsWith("Search", ignoreCase = true)) {
+            throw NotFound("El código ${code.trim()} no existe o fue eliminado")
+        }
+        val target =
+            Regex("id=\"redirect_noscript\"[\\s\\S]*?href=\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+                ?: Regex("id=\"redirect_message\"[\\s\\S]*?href=\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+                ?: Regex("window\\.location(?:\\.href)?\\s*=\\s*([\"'])(https?://.+?)\\1").find(html)?.groupValues?.get(2)
+                ?: throw IOException("No se pudo leer el destino del código (la página de AFTVnews pudo cambiar)")
+        return htmlDecode(target).trim()
+    }
+
+    /** Reescribe enlaces conocidos (Drive, Dropbox, GitHub, OneDrive) a su versión de descarga directa. */
+    fun rewrite(url: String): String {
+        val u = try { URL(url) } catch (_: Exception) { return url }
+        val host = u.host.lowercase().removePrefix("www.")
+        val path = u.path ?: ""
+
+        if (host == "drive.google.com" || host == "docs.google.com") {
+            val id = Regex("/d/([\\w-]{10,})").find(path)?.groupValues?.get(1)
+                ?: Regex("[?&]id=([\\w-]{10,})").find(url)?.groupValues?.get(1)
+            if (id != null && !path.contains("/folders/")) {
+                return "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
+            }
+        }
+        if (host.endsWith("dropbox.com")) {
+            return when {
+                Regex("[?&]dl=0").containsMatchIn(url) -> url.replace(Regex("([?&])dl=0"), "$1dl=1")
+                !Regex("[?&](dl|raw)=1").containsMatchIn(url) -> url + (if (u.query == null) "?" else "&") + "dl=1"
+                else -> url
+            }
+        }
+        if (host == "github.com") {
+            Regex("^/([^/]+)/([^/]+)/blob/(.+)$").find(path)?.let {
+                return "https://github.com/${it.groupValues[1]}/${it.groupValues[2]}/raw/${it.groupValues[3]}"
+            }
+            Regex("^/([^/]+)/([^/]+?)(?:\\.git)?/?(?:/releases(?:/latest|/tag/([^/]+))?)?/?$").find(path)?.let {
+                if (path.contains("/releases") || path.count { c -> c == '/' } <= 2) {
+                    githubReleaseApk(it.groupValues[1], it.groupValues[2], it.groupValues[3].ifEmpty { null })
+                        ?.let { apk -> return apk }
+                }
+            }
+        }
+        if (host == "1drv.ms" || host.endsWith("onedrive.live.com")) {
+            if (!url.contains("download")) {
+                val enc = android.util.Base64.encodeToString(url.toByteArray(), android.util.Base64.NO_WRAP)
+                    .trimEnd('=').replace('/', '_').replace('+', '-')
+                return "https://api.onedrive.com/v1.0/shares/u!$enc/root/content"
+            }
+        }
+        return url
+    }
+
+    private fun githubReleaseApk(owner: String, repo: String, tag: String?): String? = try {
+        val api = if (tag == null) "https://api.github.com/repos/$owner/$repo/releases/latest"
+        else "https://api.github.com/repos/$owner/$repo/releases/tags/$tag"
+        val (json, _) = Net.getText(api, mapOf("Accept" to "application/vnd.github+json"))
+        val assets: JSONArray = JSONObject(json).optJSONArray("assets") ?: JSONArray()
+        var best: String? = null
+        for (i in 0 until assets.length()) {
+            val a = assets.getJSONObject(i)
+            val name = a.optString("name").lowercase()
+            val link = a.optString("browser_download_url")
+            if (name.endsWith(".apk")) {
+                // Preferimos builds universales o ARM (lo típico en TV Box).
+                if (best == null || name.contains("universal") || name.contains("armeabi-v7a")) best = link
+            }
+        }
+        best
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Cuando la descarga devuelve una página HTML, intenta encontrar el archivo real dentro
+     * (Mediafire, meta refresh, redirección por JavaScript o enlaces a .apk).
+     */
+    fun findInHtml(html: String, base: String): String? {
+        Regex("https?://download\\d*\\.mediafire\\.com/[^\"'\\s<>]+").find(html)?.let { return htmlDecode(it.value) }
+        Regex("<meta[^>]+http-equiv\\s*=\\s*[\"']?refresh[\"']?[^>]*content\\s*=\\s*[\"']\\s*\\d+\\s*;\\s*url\\s*=\\s*([^\"'>]+)",
+            RegexOption.IGNORE_CASE).find(html)?.let { return abs(base, htmlDecode(it.groupValues[1].trim())) }
+        Regex("window\\.location(?:\\.href)?\\s*=\\s*([\"'])(https?://.+?)\\1").find(html)?.let {
+            return htmlDecode(it.groupValues[2])
+        }
+        val apks = Regex("href\\s*=\\s*[\"']([^\"']+\\.apk(?:\\?[^\"']*)?)[\"']", RegexOption.IGNORE_CASE)
+            .findAll(html).map { abs(base, htmlDecode(it.groupValues[1])) }.distinct().toList()
+        if (apks.size == 1) return apks[0]
+        return null
+    }
+
+    private fun abs(base: String, href: String) = try { URL(URL(base), href).toString() } catch (_: Exception) { href }
+
+    fun htmlDecode(s: String): String = s
+        .replace("&amp;", "&").replace("&#038;", "&").replace("&#38;", "&")
+        .replace("&quot;", "\"").replace("&#039;", "'").replace("&#39;", "'")
+        .replace("&lt;", "<").replace("&gt;", ">")
+}
