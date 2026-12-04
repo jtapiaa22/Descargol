@@ -1,6 +1,6 @@
 import sys, math
 from PIL import Image, ImageDraw, ImageFont
-out, mode = sys.argv[1], sys.argv[2]   # mode: full | fg
+out, mode = sys.argv[1], sys.argv[2]   # mode: full | fg | glyph (sin fondo ni marca)
 S = 4; N = 1024 * S
 BG_TOP, BG_BOT = (16, 30, 70), (8, 15, 38)
 NAVY = (12, 24, 58); WHITE = (244, 247, 255)
@@ -59,6 +59,8 @@ for p in (pts[0], pts[3]):
     d.ellipse([p[0] - w / 2, p[1] - w / 2, p[0] + w / 2, p[1] + w / 2], fill=BLUE)
 
 # marca de agua
+if mode == "glyph":
+    img.resize((1024, 1024), Image.LANCZOS).save(out); print("ok", out); sys.exit(0)
 f = ImageFont.truetype("C:/Windows/Fonts/seguisb.ttf" if False else "C:/Windows/Fonts/segoeuib.ttf", 54 * S)
 txt = "TADevStudio"
 tw = d.textlength(txt, font=f)

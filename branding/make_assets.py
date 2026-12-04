@@ -22,16 +22,29 @@ for d, k in {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}.item
 os.makedirs(os.path.join(res, "drawable-nodpi"), exist_ok=True)
 full.resize((192, 192), Image.LANCZOS).save(os.path.join(res, "drawable-nodpi", "logo.webp"), "WEBP", quality=92)
 
+# --- banner de Android TV (320x180): figura grande a la izquierda, nombre a la derecha
+glyph_p = os.path.join(tmp, "glyph.png")
+subprocess.check_call([sys.executable, "-I", os.path.join(here, "draw_icon.py"), glyph_p, "glyph"])
+glyph = Image.open(glyph_p).convert("RGBA")
 S = 4; W, H = 320 * S, 180 * S
-b = Image.new("RGB", (W, H)); d = ImageDraw.Draw(b)
+b = Image.new("RGBA", (W, H)); d = ImageDraw.Draw(b)
 for y in range(H):
-    t = y / H
-    d.line([(0, y), (W, y)], fill=tuple(int(a + (c - a) * t) for a, c in zip((16, 30, 70), (8, 15, 38))))
-L = 124 * S; ic = full.resize((L, L), Image.LANCZOS); b.paste(ic, (22 * S, 28 * S), ic)
-f1 = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 30 * S)
-d.text((162 * S, 52 * S), "Descar", font=f1, fill=(255, 255, 255))
-d.text((162 * S + d.textlength("Descar", font=f1), 52 * S), "gol", font=f1, fill=(61, 165, 255))
-f2 = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 14 * S)
-d.text((164 * S, 96 * S), "by TADevStudio", font=f2, fill=(120, 150, 215))
-b.resize((320, 180), Image.LANCZOS).save(os.path.join(res, "drawable-xhdpi", "banner.png"), optimize=True)
+    for x in range(0, W, 8):
+        t = (x / W) * 0.5 + (y / H) * 0.5
+        d.line([(x, y), (x + 7, y)], fill=tuple(int(a + (c - a) * t) for a, c in zip((18, 36, 84), (6, 12, 32))) + (255,))
+g = glyph.crop(glyph.getbbox())                      # solo la pelota y la bandeja
+gh = 128 * S; gw = int(g.width * gh / g.height)
+b.alpha_composite(g.resize((gw, gh), Image.LANCZOS), (22 * S, (H - gh) // 2))
+tx = 22 * S + gw + 14 * S; maxw = W - tx - 18 * S
+size = 40
+while True:
+    f1 = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", size * S)
+    if d.textlength("Descargol", font=f1) <= maxw or size <= 20: break
+    size -= 1
+f2 = ImageFont.truetype("C:/Windows/Fonts/segoeuisl.ttf" if os.path.exists("C:/Windows/Fonts/segoeuisl.ttf") else "C:/Windows/Fonts/segoeui.ttf", 15 * S)
+ty = H // 2 - int(size * S * 0.78)
+d.text((tx, ty), "Descar", font=f1, fill=(255, 255, 255))
+d.text((tx + d.textlength("Descar", font=f1), ty), "gol", font=f1, fill=(61, 165, 255))
+d.text((tx + 2 * S, ty + int(size * S * 1.25)), "by TADevStudio", font=f2, fill=(150, 175, 230))
+b.convert("RGB").resize((320, 180), Image.LANCZOS).save(os.path.join(res, "drawable-xhdpi", "banner.png"), optimize=True)
 print("assets ok")

@@ -136,7 +136,9 @@ object Resolver {
      */
     private fun mediafireButton(html: String, base: String): String? {
         if (!base.contains("mediafire.com")) return null
-        val tag = Regex("<a\\b[^>]*\\bid=\"downloadButton\"[^>]*>").find(html)?.value ?: return null
+        // Los atributos pueden traer ">" adentro (onclick="() => ..."), así que se respetan las comillas.
+        val tag = Regex("<a\\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*?\\bid=\"downloadButton\"(?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
+            .find(html)?.value ?: return null
         Regex("data-scrambled-url=\"([^\"]+)\"").find(tag)?.let {
             try {
                 val decoded = String(android.util.Base64.decode(it.groupValues[1], android.util.Base64.DEFAULT))

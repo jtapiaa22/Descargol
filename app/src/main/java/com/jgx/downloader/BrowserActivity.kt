@@ -66,6 +66,10 @@ out.sort(function(x,y){return y.s-x.s});return JSON.stringify(out.slice(0,25));}
     private lateinit var loadBar: ProgressBar
     private lateinit var foundBar: TextView
     private var found: List<Link> = emptyList()
+    private lateinit var host: FrameLayout
+    private lateinit var btnScan: Button
+    /** Puntero tipo mouse para manejar la página con las flechas del control (solo en TV). */
+    private var cursor: CursorView? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,7 +78,7 @@ out.sort(function(x,y){return y.s-x.s});return JSON.stringify(out.slice(0,25));}
         urlBar = findViewById(R.id.urlBar)
         loadBar = findViewById(R.id.loadBar)
         foundBar = findViewById(R.id.foundBar)
-        val host = findViewById<FrameLayout>(R.id.webHost)
+        host = findViewById(R.id.webHost)
 
         val w = try {
             WebView(this)
@@ -104,22 +108,38 @@ out.sort(function(x,y){return y.s-x.s});return JSON.stringify(out.slice(0,25));}
 
         val btnBack = findViewById<ImageButton>(R.id.btnBack)
         val btnReload = findViewById<ImageButton>(R.id.btnReload)
-        val btnScan = findViewById<Button>(R.id.btnScan)
+        btnScan = findViewById(R.id.btnScan)
         btnBack.setOnClickListener { goBack() }
         btnReload.setOnClickListener { w.reload() }
         btnScan.setOnClickListener { scan(auto = false) }
         foundBar.setOnClickListener { showFound() }
         Ui.zoomOnFocus(btnBack, btnReload, btnScan, foundBar)
         urlBar.setOnEditorActionListener { _, id, ev ->
-            if (id == EditorInfo.IME_ACTION_GO || id == EditorInfo.IME_ACTION_DONE ||
-                ev?.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_UP) {
-                navigate(urlBar.text.toString()); true
-            } else false
+            val enter = ev?.keyCode == KeyEvent.KEYCODE_ENTER || ev?.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+            when {
+                id == EditorInfo.IME_ACTION_GO || id == EditorInfo.IME_ACTION_DONE -> { navigate(urlBar.text.toString()); true }
+                // teclado físico: hay que aceptar el DOWN para que Android nos mande el UP
+                enter && ev?.action == KeyEvent.ACTION_DOWN -> true
+                enter && ev?.action == KeyEvent.ACTION_UP -> { navigate(urlBar.text.toString()); true }
+                else -> false
+            }
+        }
+
+        val isTv = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+            !packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+        if (isTv) {
+            val c = CursorView(this)
+            cursor = c
+            host.addView(c, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            c.visibility = View.INVISIBLE
+            w.setOnFocusChangeListener { _, has -> c.visibility = if (has) View.VISIBLE else View.INVISIBLE }
         }
 
         val start = intent.getStringExtra(EXTRA_URL)
         if (intent.getBooleanExtra(EXTRA_HINT, false)) {
-            Ui.toast(this, "Esto es una página web, no un archivo. Buscá el botón de descarga o usá «Descargas».")
+            Ui.toast(this, if (isTv) "Mové el cursor con las flechas y apretá OK sobre el botón de descarga."
+                else "Esto es una página web, no un archivo. Buscá el botón de descarga o usá «Descargas».")
         }
         if (savedInstanceState == null) w.loadUrl(start ?: HOME) else w.restoreState(savedInstanceState)
         if (start == null) urlBar.requestFocus() else w.requestFocus()
@@ -153,6 +173,71 @@ out.sort(function(x,y){return y.s-x.s});return JSON.stringify(out.slice(0,25));}
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() = goBack()
+
+    // ------------------------------------------------------------------ cursor (control remoto)
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        val c = cursor
+        val w = web
+        if (c != null && w != null && w.hasFocus()) {
+            val d = resources.displayMetrics.density
+            // acelera mientras se mantiene apretada la flecha
+            val step = (9f + minOf(e.repeatCount, 14) * 4f) * d
+            val down = e.action == KeyEvent.ACTION_DOWN
+            when (e.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { if (down) moveCursor(-step, 0f); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) moveCursor(step, 0f); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { if (down) moveCursor(0f, -step); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) moveCursor(0f, step); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (e.action == KeyEvent.ACTION_UP) click() // un solo clic aunque se mantenga apretado
+                    return true
+                }
+                KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    if (down) scrollPage(0f, host.height * 0.8f); return true
+                }
+                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    if (down) scrollPage(0f, -host.height * 0.8f); return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(e)
+    }
+
+    private fun moveCursor(dx: Float, dy: Float) {
+        val c = cursor ?: return
+        val w = web ?: return
+        val (ox, oy) = c.moveBy(dx, dy)
+        val k = 2.5f
+        when {
+            // arriba de todo: si la página ya no sube, salimos a la barra (botón Descargas)
+            oy < 0f -> if (w.canScrollVertically(-1)) scrollPage(0f, oy * k - 40f) else btnScan.requestFocus()
+            oy > 0f -> scrollPage(0f, oy * k + 40f)
+        }
+        if (ox != 0f) scrollPage(ox * k + (if (ox > 0) 40f else -40f), 0f)
+    }
+
+    private fun scrollPage(dx: Float, dy: Float) {
+        val w = web ?: return
+        val d = resources.displayMetrics.density
+        w.evaluateJavascript("window.scrollBy(${(dx / d).toInt()},${(dy / d).toInt()})", null)
+    }
+
+    /** Simula un toque en la posición del cursor (llega a la página o al aviso de descargas si está encima). */
+    private fun click() {
+        val c = cursor ?: return
+        val x = c.cx
+        val y = c.cy
+        val t = android.os.SystemClock.uptimeMillis()
+        val downEv = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+        val upEv = android.view.MotionEvent.obtain(t, t + 50, android.view.MotionEvent.ACTION_UP, x, y, 0)
+        downEv.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+        upEv.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+        host.dispatchTouchEvent(downEv)
+        host.dispatchTouchEvent(upEv)
+        downEv.recycle(); upEv.recycle()
+        c.flashPress()
+    }
 
     private fun goBack() {
         val w = web
