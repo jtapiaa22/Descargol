@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var tabUrl: TextView
     private lateinit var recentList: LinearLayout
     private lateinit var recentEmpty: View
+    private lateinit var btnClearRecents: View
     private var firstKey: View? = null
     private lateinit var btnUpdate: Button
     private var checking = false
@@ -49,6 +50,8 @@ class MainActivity : Activity() {
         tabUrl = findViewById(R.id.tabUrl)
         recentList = findViewById(R.id.recentList)
         recentEmpty = findViewById(R.id.recentEmpty)
+        btnClearRecents = findViewById(R.id.btnClearRecents)
+        btnClearRecents.setOnClickListener { confirmClearRecents() }
 
         findViewById<TextView>(R.id.version).text = "v" + Updater.currentVersion(this)
         btnUpdate = findViewById(R.id.btnUpdate)
@@ -463,6 +466,8 @@ class MainActivity : Activity() {
         recentList.removeAllViews()
         val items = Store.history(this).take(6)
         recentEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        if (items.isEmpty() && btnClearRecents.hasFocus()) firstKey?.requestFocus()
+        btnClearRecents.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
         val inflater = LayoutInflater.from(this)
         for (e in items) {
             val v = inflater.inflate(R.layout.item_row, recentList, false)
@@ -480,7 +485,7 @@ class MainActivity : Activity() {
     private fun recentMenu(e: Store.Entry) {
         AlertDialog.Builder(this)
             .setTitle(if (Resolver.isCode(e.input)) "Código ${e.input}" else e.name)
-            .setItems(arrayOf("Descargar de nuevo", "Editar", "Quitar de recientes")) { _, which ->
+            .setItems(arrayOf("Descargar de nuevo", "Editar", "Quitar de recientes", "Borrar todos los recientes")) { _, which ->
                 when (which) {
                     0 -> DownloadActivity.start(this, e.input)
                     1 -> if (Resolver.isCode(e.input)) {
@@ -489,8 +494,18 @@ class MainActivity : Activity() {
                         setMode(true); urlInput.setText(e.input); urlInput.requestFocus()
                     }
                     2 -> { Store.forget(this, e.input); renderRecents() }
+                    3 -> confirmClearRecents()
                 }
             }
+            .show()
+    }
+
+    private fun confirmClearRecents() {
+        AlertDialog.Builder(this)
+            .setTitle("¿Borrar todos los recientes?")
+            .setMessage("Se quitan de la lista los códigos y enlaces usados. Los archivos descargados no se borran.")
+            .setPositiveButton("Borrar") { _, _ -> Store.clearHistory(this); renderRecents() }
+            .setNegativeButton("Cancelar", null)
             .show()
     }
 }

@@ -46,6 +46,7 @@ Funciona en **Android 7.0 o superior**, en celulares, tablets, TV Box y Android 
 
 **Atajos:**
 - En *Recientes* y en *Mis archivos*, mantené presionado un elemento (o apretá la tecla **Menú** del control) para ver más opciones.
+- Para vaciar la lista de *Recientes* de una vez, tocá **Borrar todo** al lado del título.
 - Mantené presionado el botón de borrar para limpiar todo el código.
 
 ---

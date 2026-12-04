@@ -47,6 +47,8 @@ object Store {
 
     fun forget(ctx: Context, input: String) = save(ctx, history(ctx).filter { it.input != input })
 
+    fun clearHistory(ctx: Context) = save(ctx, emptyList())
+
     private fun save(ctx: Context, list: List<Entry>) {
         val arr = JSONArray()
         list.forEach { arr.put(JSONObject().put("i", it.input).put("n", it.name).put("t", it.time)) }
