@@ -15,12 +15,31 @@ object Ui {
     fun dp(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()
 
     /** Pequeño "zoom" al enfocar con el control remoto. */
+    /**
+     * Agranda un poco la vista que tiene el foco (TV). En botones anchos el aumento se limita a unos dp
+     * por lado, y se desactiva el recorte de los contenedores para que el borde no quede cortado.
+     */
     fun zoomOnFocus(vararg views: View, scale: Float = 1.05f) {
         for (v in views) {
             v.setOnFocusChangeListener { x, has ->
-                val s = if (has) scale else 1f
-                x.animate().scaleX(s).scaleY(s).setDuration(120).start()
+                val dens = x.resources.displayMetrics.density
+                var s = 1f
+                if (has) {
+                    unclipParents(x)
+                    val maxGrow = 6f * dens * 2 // px extra en total (6dp por lado)
+                    s = if (x.width > 0) minOf(scale, 1f + maxGrow / x.width) else scale
+                }
+                x.animate().scaleX(s).scaleY(s).translationZ(if (has) 2f * dens else 0f).setDuration(120).start()
             }
+        }
+    }
+
+    private fun unclipParents(v: View) {
+        var p = v.parent
+        while (p is android.view.ViewGroup) {
+            p.clipChildren = false
+            p.clipToPadding = false
+            p = p.parent
         }
     }
 
