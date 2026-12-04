@@ -1,31 +1,53 @@
-# Descargol
+<p align="center">
+  <img src="branding/icon.png" width="120" alt="Descargol">
+</p>
 
-App liviana (~150 KB) para Android y Android TV (7.0+) que descarga e instala apps con códigos de
-[AFTVnews](https://go.aftvnews.com) (`aftv.news/<código>`) o con cualquier enlace. Pensada para TV Box
-viejitos: sin librerías pesadas, manejable con el control remoto.
+<h1 align="center">Descargol</h1>
 
-**Descargar:** [Descargol.apk (última versión)](https://github.com/jtapiaa22/Descargol/releases/latest/download/Descargol.apk)
+<p align="center">
+  Descargá e instalá apps en tu TV Box o celular con un código o un enlace.<br>
+  Liviana (menos de 200 KB), rápida y pensada para usarse con el control remoto.
+</p>
 
-## Funciones
-- Teclado numérico en pantalla para el código (también acepta las teclas numéricas del control).
-- Resuelve enlaces de Google Drive, Dropbox, GitHub, OneDrive y Mediafire a descarga directa.
-- Si el enlace es una página, abre un navegador liviano que detecta los botones de descarga.
-- Reintenta y continúa descargas cortadas; instala APKs al terminar.
-- "Mis archivos" para reinstalar o borrar descargas.
-- Botón **Actualizar**: busca versiones nuevas en las Releases de este repo.
+<p align="center">
+  <a href="https://github.com/jtapiaa22/Descargol/releases/latest/download/Descargol.apk"><b>⬇️ Descargar Descargol.apk</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/jtapiaa22/Descargol/releases">Todas las versiones</a>
+</p>
 
-## Compilar
-Requiere JDK 17 o 21 (el JDK 25 de Android Studio no sirve con Gradle 8.13) y el SDK de Android.
+---
 
-```powershell
-$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot"
-.\gradlew.bat assembleRelease
-```
+## Qué hace
 
-La firma de release sale de `keystore.properties` + `jgx-release.jks` (no se suben al repo: guardalos aparte).
+- **Códigos de AFTVnews:** escribí el código (el mismo que usás en Downloader) y la app baja el archivo.
+- **Cualquier enlace:** también acepta direcciones web, incluidas las de Google Drive, Dropbox, Mediafire y GitHub.
+- **Instala solo:** cuando termina de bajar un APK, abre el instalador.
+- **Navegador incluido:** si el enlace es una página, la abre y te muestra los botones de descarga que encuentra.
+- **Se actualiza sola:** el botón **Actualizar** busca versiones nuevas.
 
-## Publicar una versión
-1. Subir `versionCode` y `versionName` en `app/build.gradle.kts`.
-2. Escribir las novedades en `docs/novedades/vX.Y.Z.md`.
-3. Commit y push.
-4. `.\scripts\publicar.ps1` (con `-Simular` para probar). Usa el token de la variable `GH_TOKEN_DESCARGOL` o `GH_TOKEN`.
+Funciona en **Android 7.0 o superior**, en celulares, tablets, TV Box y Android TV.
+
+## Cómo instalarla en un TV Box
+
+1. **Permití instalar apps de afuera de Play Store.**
+   En *Ajustes → Seguridad* (o *Privacidad*) activá **Orígenes desconocidos**.
+   En equipos más nuevos el permiso es por app: te lo va a pedir la primera vez que instales.
+2. **Bajá el APK** en el equipo, de una de estas formas:
+   - Con la app **Downloader**, escribiendo el enlace de descarga de arriba.
+   - Desde el navegador del TV Box.
+   - Copiándolo en un pendrive desde la computadora.
+3. **Abrí `Descargol.apk`** e instalalo. Va a aparecer en el menú de apps de la TV.
+
+## Cómo se usa
+
+1. Elegí **Código** o **URL**.
+2. Escribí el código con el teclado de la pantalla (o con los números del control remoto) y tocá **Ir**.
+3. Esperá la descarga e instalá.
+
+**Atajos:**
+- En *Recientes* y en *Mis archivos*, mantené presionado un elemento (o apretá la tecla **Menú** del control) para ver más opciones.
+- Mantené presionado el botón de borrar para limpiar todo el código.
+
+---
+
+<p align="center"><sub>Hecho por <b>TADevStudio</b></sub></p>
