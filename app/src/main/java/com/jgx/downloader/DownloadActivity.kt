@@ -42,6 +42,7 @@ class DownloadActivity : Activity() {
 
     private lateinit var icon: ImageView
     private lateinit var iconBox: View
+    private lateinit var loader: LoaderView
     private lateinit var title: TextView
     private lateinit var subtitle: TextView
     private lateinit var status: TextView
@@ -71,6 +72,7 @@ class DownloadActivity : Activity() {
         setContentView(R.layout.activity_download)
         icon = findViewById(R.id.icon)
         iconBox = findViewById(R.id.iconBox)
+        loader = findViewById(R.id.loader)
         title = findViewById(R.id.title)
         subtitle = findViewById(R.id.subtitle)
         status = findViewById(R.id.status)
@@ -107,6 +109,7 @@ class DownloadActivity : Activity() {
         cancelled = true
         worker?.interrupt()
         releaseLocks()
+        stopDots()
         if (Installer.listener === installListener) Installer.listener = null
         super.onDestroy()
     }
@@ -131,11 +134,10 @@ class DownloadActivity : Activity() {
         running = true
         result = null
         apk = null
-        title.text = "Preparando…"
+        startDots()
         subtitle.text = input?.let { if (Resolver.isCode(it)) "Código $it" else it } ?: hostOf(directUrl)
         status.setTextColor(getColor(R.color.text))
-        icon.setImageResource(R.drawable.ic_download)
-        iconBox.setBackgroundResource(R.drawable.bg_logo)
+        showLoader()
         percent.text = ""
         details.text = ""
         progress.isIndeterminate = true
@@ -204,6 +206,7 @@ class DownloadActivity : Activity() {
         val ranges = first.conn.getHeaderField("Accept-Ranges")?.contains("bytes") == true
 
         ui {
+            stopDots()
             title.text = target.name
             status.text = "Descargando…"
             progress.isIndeterminate = total <= 0
@@ -321,7 +324,7 @@ class DownloadActivity : Activity() {
         if (info != null) {
             title.text = info.label
             subtitle.text = "${f.name}  ·  v${info.version}  ·  ${Ui.size(f.length())}"
-            info.icon?.let { icon.setImageDrawable(it); iconBox.background = null }
+            if (info.icon != null) showIcon(info.icon, framed = false) else showIcon(getDrawable(R.drawable.ic_file), framed = true)
             val installed = Store.installedVersion(this, info.pkg)
             when {
                 installed == null -> {
@@ -344,6 +347,7 @@ class DownloadActivity : Activity() {
                 }
             }
         } else {
+            showIcon(getDrawable(R.drawable.ic_file), framed = true)
             title.text = f.name
             status.text = "Descarga completa ✓"
             setButtons(Triple("Abrir", { Ui.openFile(this, f) }, null),
@@ -367,10 +371,11 @@ class DownloadActivity : Activity() {
         progress.isIndeterminate = false
         progress.progress = 0
         percent.text = ""
+        stopDots()
         title.text = "No se pudo descargar"
         status.setTextColor(getColor(R.color.error))
         status.text = msg
-        icon.setImageResource(R.drawable.ic_file)
+        showIcon(getDrawable(R.drawable.ic_file), framed = true)
         val url = lastUrl
         if (url != null) {
             setButtons(Triple("Reintentar", { startWork() }, null),
@@ -418,6 +423,42 @@ class DownloadActivity : Activity() {
             .putExtra(BrowserActivity.EXTRA_URL, url)
             .putExtra(BrowserActivity.EXTRA_HINT, auto))
         finish()
+    }
+
+    // ------------------------------------------------------------------ animación
+
+    private var dots = 0
+    private val dotsTick = object : Runnable {
+        override fun run() {
+            dots = (dots + 1) % 4
+            title.text = "Preparando" + ".".repeat(dots)
+            title.postDelayed(this, 380)
+        }
+    }
+
+    /** "Preparando", "Preparando.", "Preparando..", "Preparando..." mientras se resuelve el enlace. */
+    private fun startDots() {
+        title.removeCallbacks(dotsTick)
+        dots = 0
+        title.text = "Preparando"
+        title.postDelayed(dotsTick, 380)
+    }
+
+    private fun stopDots() = title.removeCallbacks(dotsTick)
+
+    private fun showLoader() {
+        icon.visibility = View.GONE
+        iconBox.background = null
+        loader.visibility = View.VISIBLE
+    }
+
+    private fun showIcon(d: android.graphics.drawable.Drawable?, framed: Boolean) {
+        loader.visibility = View.GONE
+        icon.setImageDrawable(d)
+        icon.visibility = View.VISIBLE
+        val size = Ui.dp(this, if (framed) 38 else 68)
+        icon.layoutParams = icon.layoutParams.apply { width = size; height = size }
+        if (framed) iconBox.setBackgroundResource(R.drawable.bg_logo) else iconBox.background = null
     }
 
     // ------------------------------------------------------------------ util

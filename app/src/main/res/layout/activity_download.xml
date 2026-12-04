@@ -20,16 +20,19 @@
             android:orientation="horizontal">
             <FrameLayout
                 android:id="@+id/iconBox"
-                android:layout_width="60dp"
-                android:layout_height="60dp"
-                android:background="@drawable/bg_logo">
+                android:layout_width="68dp"
+                android:layout_height="68dp">
+                <com.jgx.downloader.LoaderView
+                    android:id="@+id/loader"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
                 <ImageView
                     android:id="@+id/icon"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
                     android:layout_gravity="center"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/ic_download" />
+                    android:visibility="gone" />
             </FrameLayout>
             <LinearLayout
                 android:layout_width="0dp"
