@@ -61,8 +61,12 @@ try {
 }
 
 # --- compilar (Gradle 8.13 necesita JDK 17-21; el JDK de Android Studio puede ser más nuevo)
-if (-not $env:JAVA_HOME -or -not (Test-Path "$env:JAVA_HOME\bin\java.exe") -or
-    ((& "$env:JAVA_HOME\bin\java.exe" -version 2>&1 | Out-String) -notmatch 'version "(17|21)')) {
+$javaOk = $false
+if ($env:JAVA_HOME -and (Test-Path "$env:JAVA_HOME\bin\java.exe")) {
+    $ver = cmd /c "`"$env:JAVA_HOME\bin\java.exe`" -version 2>&1" | Out-String
+    $javaOk = $ver -match 'version "(17|21)'
+}
+if (-not $javaOk) {
     $jdk = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -Filter 'jdk-21*' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($jdk) { $env:JAVA_HOME = $jdk.FullName }
 }
