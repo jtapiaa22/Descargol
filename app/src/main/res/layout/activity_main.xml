@@ -222,6 +222,15 @@
                         android:text="Navegador" />
                 </LinearLayout>
 
+                <Button
+                    android:id="@+id/btnSend"
+                    style="@style/Btn"
+                    android:layout_width="match_parent"
+                    android:layout_marginTop="12dp"
+                    android:drawableStart="@drawable/ic_tv"
+                    android:text="Enviar a la tele"
+                    android:visibility="gone" />
+
                 <TextView
                     style="@style/Label"
                     android:layout_width="wrap_content"
@@ -244,6 +253,20 @@
                     android:text="Los códigos y enlaces que uses van a aparecer acá para repetirlos con un clic."
                     android:textColor="@color/text_dim"
                     android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/remoteHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="22dp"
+                    android:background="@drawable/bg_item"
+                    android:drawableStart="@drawable/ic_tv"
+                    android:drawablePadding="14dp"
+                    android:gravity="center_vertical"
+                    android:padding="14dp"
+                    android:textColor="@color/text_dim"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

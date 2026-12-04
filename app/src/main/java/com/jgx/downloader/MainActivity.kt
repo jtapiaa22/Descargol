@@ -32,6 +32,9 @@ class MainActivity : Activity() {
     private lateinit var btnUpdate: Button
     private var checking = false
 
+    private var receiver: Remote.Receiver? = null
+    private var remoteHint: TextView? = null
+
     private val code = StringBuilder()
     private var urlMode = false
 
@@ -85,6 +88,17 @@ class MainActivity : Activity() {
         }
         codeDisplay.setOnLongClickListener { paste(); true }
 
+        // Enviar del celular a la tele: el celular manda, la tele (o pantalla sin táctil) recibe.
+        val isPhone = !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) && !wide
+        if (isPhone) {
+            val btnSend = findViewById<Button>(R.id.btnSend)
+            btnSend.visibility = View.VISIBLE
+            btnSend.setOnClickListener { sendToTv() }
+        } else {
+            remoteHint = findViewById(R.id.remoteHint)
+            receiver = Remote.Receiver(this) { input, from -> onRemote(input, from) }
+        }
+
         tabCode.setOnClickListener { setMode(false) }
         tabUrl.setOnClickListener { setMode(true) }
         findViewById<Button>(R.id.btnGo).setOnClickListener { go() }
@@ -113,6 +127,130 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         renderRecents()
+        receiver?.let {
+            it.start()
+            val ip = Remote.localIp()
+            remoteHint?.visibility = if (ip != null) View.VISIBLE else View.GONE
+            remoteHint?.text = "¿Lo tenés en el celular? Abrí Descargol en el teléfono y tocá «Enviar a la tele».  IP de esta tele: $ip"
+        }
+    }
+
+    override fun onPause() {
+        receiver?.stop()
+        super.onPause()
+    }
+
+    // ------------------------------------------------------------------ envío celular → tele
+
+    /** La tele recibió un código: lo muestra y abre la vista previa (nunca descarga sola). */
+    private var lastRemote = 0L
+
+    private fun onRemote(input: String, from: String) {
+        if (isFinishing) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastRemote < 3000) return
+        lastRemote = now
+        if (Resolver.isCode(input)) {
+            setMode(false); code.setLength(0); code.append(input); renderCode()
+        } else {
+            setMode(true); urlInput.setText(input)
+        }
+        startActivity(Intent(this, DownloadActivity::class.java)
+            .putExtra(DownloadActivity.EXTRA_INPUT, input)
+            .putExtra(DownloadActivity.EXTRA_FROM, from))
+    }
+
+    private fun currentInput(): String? =
+        if (urlMode) urlInput.text.toString().trim().ifEmpty { null } else code.toString().ifEmpty { null }
+
+    private fun sendToTv() {
+        val input = Remote.clean(currentInput())
+        if (input == null) { Ui.toast(this, "Escribí o pegá un código primero"); return }
+
+        val tvs = ArrayList<Remote.Tv>()
+        val labels = ArrayList<String>()
+        val adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+        val last = getSharedPreferences("jgx", 0).getString("last_tv", null)
+        var finder: Remote.Finder? = null
+
+        val pad = Ui.dp(this, 22)
+        val msg = TextView(this).apply {
+            setPadding(pad, pad / 2, pad, pad / 2)
+            textSize = 14f
+            text = "Buscando en tu red wifi…"
+        }
+        val list = android.widget.ListView(this).apply { this.adapter = adapter }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(msg)
+            addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Enviar a la tele")
+            .setView(box)
+            .setNeutralButton("Escribir IP", null)
+            .setNegativeButton("Cancelar", null)
+            .create()
+        fun refresh(found: List<Remote.Tv>) {
+            tvs.clear(); tvs.addAll(found)
+            if (last != null && found.none { it.host == last }) tvs.add(Remote.Tv("Última tele usada", last, Remote.PORT))
+            labels.clear(); labels.addAll(tvs.map { "${it.name}  ·  ${it.host}" })
+            adapter.notifyDataSetChanged()
+            if (found.isNotEmpty()) msg.text = "Tocá la tele a la que querés mandar el código:"
+        }
+        list.setOnItemClickListener { _, _, pos, _ ->
+            val tv = tvs.getOrNull(pos) ?: return@setOnItemClickListener
+            dialog.dismiss(); deliver(tv.host, tv.port, input)
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { dialog.dismiss(); askIp(input) }
+        }
+        dialog.setOnDismissListener { finder?.stop() }
+        refresh(emptyList())
+        dialog.show()
+        finder = Remote.Finder(this) { refresh(it) }.also { it.start() }
+        // Si en unos segundos no aparece nada, explicamos qué revisar.
+        msg.postDelayed({
+            if (dialog.isShowing && tvs.none { it.host != last || it.name != "Última tele usada" }) {
+                msg.text = "No encuentro ninguna tele. Revisá que tenga Descargol abierto (versión 1.0.7 o más nueva) " +
+                    "y que esté en la misma red wifi. También podés escribir la IP que aparece en la tele."
+            }
+        }, 6000)
+    }
+
+    private fun askIp(input: String) {
+        val et = EditText(this)
+        et.hint = "Ej: 192.168.1.4"
+        et.inputType = android.text.InputType.TYPE_CLASS_PHONE
+        et.setText(getSharedPreferences("jgx", 0).getString("last_tv", ""))
+        val pad = Ui.dp(this, 20)
+        val box = android.widget.FrameLayout(this).apply { setPadding(pad, pad / 2, pad, 0); addView(et) }
+        AlertDialog.Builder(this)
+            .setTitle("IP de la tele")
+            .setMessage("Aparece abajo a la derecha en la pantalla de Descargol de la tele.")
+            .setView(box)
+            .setPositiveButton("Enviar") { _, _ ->
+                val ip = et.text.toString().trim()
+                if (ip.isNotEmpty()) deliver(ip, Remote.PORT, input)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun deliver(host: String, port: Int, input: String) {
+        Ui.toast(this, "Enviando…")
+        Thread {
+            val r = try { Result.success(Remote.send(host, port, input)) } catch (e: Exception) { Result.failure(e) }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                r.onSuccess { name ->
+                    getSharedPreferences("jgx", 0).edit().putString("last_tv", host).apply()
+                    Ui.toast(this, "Enviado a $name ✓  Confirmá la descarga en la tele.")
+                }.onFailure {
+                    Ui.toast(this, "No se pudo enviar a $host. ¿La tele tiene Descargol abierto?")
+                }
+            }
+        }.start()
     }
 
     private fun handleShare(i: Intent?) {

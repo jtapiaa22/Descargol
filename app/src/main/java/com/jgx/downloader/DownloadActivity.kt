@@ -33,6 +33,7 @@ class DownloadActivity : Activity() {
         const val EXTRA_REFERER = "referer"
         const val EXTRA_CD = "cd"
         const val EXTRA_NO_HISTORY = "nohistory"
+        const val EXTRA_FROM = "from"         // nombre del celular que mandó el código (envío por wifi)
 
         fun start(ctx: Context, input: String) =
             ctx.startActivity(Intent(ctx, DownloadActivity::class.java).putExtra(EXTRA_INPUT, input))
@@ -65,6 +66,9 @@ class DownloadActivity : Activity() {
     private var apk: Store.ApkInfo? = null
     private var autoInstallDone = false
     private val headers = HashMap<String, String>()
+    /** Antes de bajar se muestra qué es y de dónde viene; los enlaces del navegador o del actualizador ya vienen confirmados. */
+    private var confirmed = false
+    private var resumeUrl: String? = null
     private val installListener: (Boolean, String) -> Unit = { ok, msg -> onInstallResult(ok, msg) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,6 +98,7 @@ class DownloadActivity : Activity() {
         intent.getStringExtra(EXTRA_UA)?.let { headers["User-Agent"] = it }
         intent.getStringExtra(EXTRA_COOKIE)?.let { headers["Cookie"] = it }
         intent.getStringExtra(EXTRA_REFERER)?.let { headers["Referer"] = it }
+        confirmed = directUrl != null
 
         Installer.listener = installListener
         startWork()
@@ -141,6 +146,7 @@ class DownloadActivity : Activity() {
         percent.text = ""
         details.text = ""
         progress.isIndeterminate = true
+        progress.visibility = View.VISIBLE
         setButtons(Triple("Cancelar", { cancelled = true; worker?.interrupt(); finish() }, null))
         btn1.requestFocus()
         acquireLocks()
@@ -151,7 +157,11 @@ class DownloadActivity : Activity() {
         try {
             var url: String
             val inp = input
-            if (directUrl != null) {
+            val resume = resumeUrl
+            resumeUrl = null
+            if (resume != null) {
+                url = resume // el usuario confirmó la vista previa: volvemos directo al archivo
+            } else if (directUrl != null) {
                 url = directUrl!!
             } else if (inp != null && Resolver.isCode(inp)) {
                 ui { status.text = "Buscando el código $inp…" }
@@ -162,7 +172,7 @@ class DownloadActivity : Activity() {
             checkCancel()
             lastUrl = url
             ui { subtitle.text = hostOf(url); status.text = "Analizando el enlace…" }
-            url = Resolver.rewrite(url)
+            if (resume == null) url = Resolver.rewrite(url)
             checkCancel()
 
             var htmlHops = 0
@@ -179,6 +189,15 @@ class DownloadActivity : Activity() {
                     }
                     // Es una página web, no un archivo: dejamos que el usuario elija en el navegador.
                     ui { openInBrowser(res.url, auto = true) }
+                    return
+                }
+                if (!confirmed) {
+                    val name = Net.fileName(res, intent.getStringExtra(EXTRA_CD))
+                    val total = res.length
+                    val host = siteOf(res.url)
+                    val fileUrl = url
+                    res.close() // no dejamos la conexión colgada mientras el usuario decide
+                    ui { showPreview(name, total, host, fileUrl) }
                     return
                 }
                 download(res, url)
@@ -311,6 +330,35 @@ class DownloadActivity : Activity() {
             if (total > 0) sb.append("  ·  quedan ").append(Ui.duration(((total - done) / speed).toLong()))
         }
         details.text = sb
+    }
+
+    /** Vista previa: nombre, sitio y tamaño, con Descargar / Cancelar. */
+    private fun showPreview(name: String, total: Long, host: String, fileUrl: String) {
+        if (isFinishing) return
+        stopDots()
+        progress.isIndeterminate = false
+        progress.visibility = View.INVISIBLE
+        percent.text = ""
+        showIcon(getDrawable(R.drawable.ic_file), framed = true)
+        title.text = name
+        val inp = input
+        subtitle.text = if (inp != null && Resolver.isCode(inp)) "Código $inp  ·  $host" else host
+        status.setTextColor(getColor(R.color.text))
+        val from = intent.getStringExtra(EXTRA_FROM)
+        status.text = if (from != null) "Enviado desde $from. ¿Lo descargo?" else "¿Lo descargo?"
+        val size = if (total > 0) Ui.size(total) else "Tamaño desconocido"
+        val ext = name.substringAfterLast('.', "").lowercase()
+        details.text = when {
+            ext == "apk" -> "$size  ·  App para Android (APK)"
+            ext.isNotEmpty() && ext != name.lowercase() -> "$size  ·  Archivo .$ext (no es una app)"
+            else -> size
+        }
+        setButtons(Triple("Descargar", {
+            confirmed = true
+            resumeUrl = fileUrl
+            startWork()
+        }, null), Triple("Cancelar", { finish() }, null))
+        btn1.requestFocus()
     }
 
     private fun showDone() {
@@ -466,6 +514,14 @@ class DownloadActivity : Activity() {
     private fun ui(block: () -> Unit) = runOnUiThread { if (!isDestroyed) block() }
 
     private fun checkCancel() { if (cancelled) throw Cancelled() }
+
+    /** "download2330.mediafire.com" → "mediafire.com" (para la vista previa). */
+    private fun siteOf(url: String): String {
+        val parts = hostOf(url).split('.')
+        if (parts.size <= 2) return parts.joinToString(".")
+        val keep = if (parts[parts.size - 2] in setOf("com", "net", "org", "gob", "gov", "co", "edu") && parts.last().length == 2) 3 else 2
+        return parts.takeLast(keep).joinToString(".")
+    }
 
     private fun hostOf(url: String?) = try { URL(url).host.removePrefix("www.") } catch (_: Exception) { url ?: "" }
 
