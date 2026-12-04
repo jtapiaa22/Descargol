@@ -39,7 +39,8 @@ object Resolver {
         if (host.isNotEmpty() && !host.endsWith("aftv.news") && !host.endsWith("aftvnews.com")) return finalUrl
 
         val title = Regex("<title>([^<]*)</title>", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1) ?: ""
-        if (title.trim().startsWith("Search", ignoreCase = true)) {
+        if (title.trim().startsWith("Search", ignoreCase = true) ||
+            html.contains("that you entered does not exist", ignoreCase = true)) {
             throw NotFound("El código ${code.trim()} no existe o fue eliminado")
         }
         val target =
