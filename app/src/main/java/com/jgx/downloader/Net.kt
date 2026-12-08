@@ -36,9 +36,9 @@ object Net {
 
     /**
      * Abre [url] siguiendo redirecciones manualmente (HttpURLConnection no salta de http a https
-     * por su cuenta).
+     * por su cuenta). Con [from] y [to] pide solo ese tramo (incluye el byte [to]).
      */
-    fun open(url: String, headers: Map<String, String> = emptyMap(), from: Long = 0): Res {
+    fun open(url: String, headers: Map<String, String> = emptyMap(), from: Long = 0, to: Long = -1): Res {
         var current = url
         var hops = 0
         while (true) {
@@ -51,7 +51,7 @@ object Net {
             c.setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
             c.setRequestProperty("Accept-Encoding", "identity")
             for ((k, v) in headers) if (k != "User-Agent" && v.isNotEmpty()) c.setRequestProperty(k, v)
-            if (from > 0) c.setRequestProperty("Range", "bytes=$from-")
+            if (from > 0) c.setRequestProperty("Range", "bytes=$from-" + if (to >= 0) to.toString() else "")
             val code = c.responseCode
             if (code in 300..399 && code != 304) {
                 val loc = c.getHeaderField("Location")

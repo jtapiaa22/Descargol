@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
@@ -14,7 +15,6 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
@@ -58,6 +58,7 @@ class DownloadActivity : Activity() {
     @Volatile private var running = false
     private var worker: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     private var input: String? = null
     private var directUrl: String? = null
@@ -221,8 +222,6 @@ class DownloadActivity : Activity() {
         }
         val target = unique(dir, name)
         val part = File(dir, target.name + ".part")
-        part.delete()
-        val ranges = first.conn.getHeaderField("Accept-Ranges")?.contains("bytes") == true
 
         ui {
             stopDots()
@@ -232,64 +231,28 @@ class DownloadActivity : Activity() {
             progress.progress = 0
         }
 
-        var res = first
-        var done = 0L
-        var attempts = 0
-        val buf = ByteArray(64 * 1024)
         val start = SystemClock.elapsedRealtime()
-        var lastUi = 0L
         var speedMark = start
         var speedBytes = 0L
         var speed = 0.0
+        var lastRetry = 0
 
-        while (true) {
-            try {
-                if (cancelled) throw Cancelled()
-                res.conn.inputStream.use { inp ->
-                    FileOutputStream(part, done > 0).use { out ->
-                        while (true) {
-                            if (cancelled) throw Cancelled()
-                            val n = inp.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - speedMark >= 1000) {
-                                val inst = (done - speedBytes) * 1000.0 / (now - speedMark)
-                                speed = if (speed == 0.0) inst else speed * 0.6 + inst * 0.4
-                                speedMark = now; speedBytes = done
-                            }
-                            if (now - lastUi >= 250) {
-                                lastUi = now
-                                val d = done; val s = speed
-                                ui { showProgress(d, total, s) }
-                            }
-                        }
-                    }
-                }
-                break
-            } catch (e: IOException) {
-                if (cancelled || e is Cancelled) {
-                    res.close(); part.delete(); throw Cancelled()
-                }
-                if (total > 0 && done >= total) break
-                if (++attempts > 4) throw e
-                ui { status.text = "Conexión interrumpida, reintentando ($attempts/4)…" }
-                res.close()
-                try { Thread.sleep(1500L * attempts) } catch (_: InterruptedException) { part.delete(); throw Cancelled() }
-                res = if (ranges && done > 0) {
-                    val r = Net.open(sourceUrl, headers, from = done)
-                    if (r.code != 206) done = 0
-                    r
-                } else {
-                    done = 0
-                    Net.open(sourceUrl, headers)
-                }
-                speedMark = SystemClock.elapsedRealtime(); speedBytes = done
-                ui { status.text = "Descargando…" }
+        val done = Fetcher(first, sourceUrl, headers, part, cancelled = { cancelled }) { d, retry ->
+            val now = SystemClock.elapsedRealtime()
+            if (d < speedBytes) { speedMark = now; speedBytes = d; speed = 0.0 } // empezó de cero
+            if (now - speedMark >= 1000) {
+                val inst = (d - speedBytes) * 1000.0 / (now - speedMark)
+                speed = if (speed == 0.0) inst else speed * 0.6 + inst * 0.4
+                speedMark = now; speedBytes = d
             }
-        }
-        res.close()
+            val s = speed
+            val changed = retry != lastRetry
+            lastRetry = retry
+            ui {
+                if (changed) status.text = if (retry > 0) "Conexión interrumpida, reintentando ($retry/4)…" else "Descargando…"
+                showProgress(d, total, s)
+            }
+        }.fetch()
         if (total > 0 && done < total) throw IOException("La descarga quedó incompleta")
         if (!part.renameTo(target)) throw IOException("No se pudo guardar el archivo")
 
@@ -554,11 +517,24 @@ class DownloadActivity : Activity() {
                 acquire(2 * 60 * 60 * 1000L)
             }
         }
+        if (wifiLock == null) {
+            // Sin ahorro de energía del wifi mientras baja. Es una ayuda: si el equipo no tiene wifi, seguimos igual.
+            try {
+                val wm = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION") // desde Android 14 el sistema lo cambia solo por el modo equivalente
+                wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "jgx:download")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     private fun releaseLocks() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
+        wifiLock?.let { if (it.isHeld) it.release() }
+        wifiLock = null
     }
 }
