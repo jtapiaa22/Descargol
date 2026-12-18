@@ -98,9 +98,14 @@ class FilesActivity : Activity() {
                     topMargin = Ui.dp(this@FilesActivity, 18)
                 })
             }
-            val label = Store.cachedApkInfo(f).second?.label ?: f.name
+            val label = Installer.change?.label ?: Store.cachedApkInfo(f).second?.label ?: f.name
+            val verb = when (Installer.change?.kind) {
+                Store.Change.Kind.UPDATE -> "Actualizando"
+                Store.Change.Kind.SAME -> "Reinstalando"
+                else -> "Instalando"
+            }
             installDialog = AlertDialog.Builder(this)
-                .setTitle("Instalando $label")
+                .setTitle("$verb $label")
                 .setView(box)
                 .setPositiveButton("Ocultar") { _, _ -> hiddenFor = f } // la instalación sigue; al terminar avisa
                 .setCancelable(false)
@@ -111,14 +116,15 @@ class FilesActivity : Activity() {
         }
         val text = installStatus ?: return
         val bar = installBar ?: return
+        val line = Installer.change?.describe()?.let { "\n\n$it" } ?: ""
         when (Installer.phase) {
             Installer.Phase.COPYING -> {
-                text.text = "Preparando la instalación…  ${(Installer.copied * 100).toInt()}%"
+                text.text = "Preparando la instalación…  ${(Installer.copied * 100).toInt()}%$line"
                 bar.isIndeterminate = false
                 bar.progress = (Installer.copied * 1000).toInt()
             }
-            Installer.Phase.CONFIRM -> { text.text = "Confirmá la instalación en la ventana de Android"; bar.isIndeterminate = true }
-            Installer.Phase.INSTALLING -> { text.text = "Instalando…  puede tardar unos segundos"; bar.isIndeterminate = true }
+            Installer.Phase.CONFIRM -> { text.text = "Confirmá la instalación en la ventana de Android$line"; bar.isIndeterminate = true }
+            Installer.Phase.INSTALLING -> { text.text = "Instalando…  puede tardar unos segundos$line"; bar.isIndeterminate = true }
             Installer.Phase.IDLE -> {}
         }
     }
@@ -179,11 +185,12 @@ class FilesActivity : Activity() {
         if (apk != null) {
             apk.icon?.let { icon.setImageDrawable(it); icon.setPadding(0, 0, 0, 0) }
             l1.text = apk.label
-            val installed = Store.installedVersion(this, apk.pkg)
-            val state = when {
-                installed == null -> ""
-                installed >= apk.versionCode -> "  ·  instalada"
-                else -> "  ·  actualización"
+            val ch = Store.change(this, apk)
+            val state = when (ch.kind) {
+                Store.Change.Kind.NEW -> ""
+                Store.Change.Kind.SAME -> "  ·  instalada"
+                Store.Change.Kind.UPDATE -> "  ·  actualización (tenés la ${ch.fromText})"
+                Store.Change.Kind.DOWNGRADE -> "  ·  versión anterior (tenés la ${ch.fromText})"
             }
             l2.text = "v${apk.version}  ·  ${Ui.size(f.length())}$state"
         } else {

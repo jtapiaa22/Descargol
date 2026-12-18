@@ -37,6 +37,9 @@ object Installer {
     /** Archivo que se está instalando (null si [phase] es IDLE). */
     var current: File? = null
         private set
+    /** Qué versión había y cuál se instala (null si no se pudo leer el APK). */
+    var change: Store.Change? = null
+        private set
     /** Avance de la copia al sistema, de 0 a 1 (en [Phase.COPYING]). */
     var copied = 0f
         private set
@@ -52,11 +55,20 @@ object Installer {
     private const val PENDING_FOR_MS = 10 * 60 * 1000L
     private val main = Handler(Looper.getMainLooper())
 
+    /** APK a instalar cuando el usuario vuelva de desinstalar la versión más nueva que tenía. */
+    private var afterUninstall: Pair<File, String>? = null
+    private var afterUninstallAt = 0L
+
     fun isBusy() = phase != Phase.IDLE
 
     fun install(act: Activity, file: File) {
         if (isBusy()) {
             Ui.toast(act, "Ya se está instalando una app, esperá a que termine")
+            return
+        }
+        val ch = Store.apkInfo(act, file)?.let { Store.change(act, it) }
+        if (ch?.kind == Store.Change.Kind.DOWNGRADE) {
+            askUninstall(act, file, ch)
             return
         }
         if (Build.VERSION.SDK_INT >= 26 && !act.packageManager.canRequestPackageInstalls()) {
@@ -77,6 +89,7 @@ object Installer {
         val ctx = act.applicationContext
         app = ctx
         current = file
+        change = ch
         copied = 0f
         confirmShown = false
         setPhase(Phase.COPYING)
@@ -105,6 +118,12 @@ object Installer {
             setPhase(Phase.INSTALLING)
             watch()
         }
+        afterUninstall?.let { (f, pkg) ->
+            afterUninstall = null
+            // Si de verdad la desinstaló (y hace poco), seguimos con la instalación que quería hacer.
+            if (SystemClock.elapsedRealtime() - afterUninstallAt < PENDING_FOR_MS && f.exists() &&
+                Store.installed(act, pkg) == null) install(act, f)
+        }
         val f = pending ?: return
         if (SystemClock.elapsedRealtime() - pendingAt > PENDING_FOR_MS || !f.exists()) {
             pending = null // pasó mucho tiempo o ya no está: no instalamos algo que el usuario no espera
@@ -116,6 +135,30 @@ object Installer {
         }
     }
 
+    /**
+     * Android no deja instalar una versión anterior encima de una más nueva: hay que desinstalar la actual
+     * (y se pierden sus datos). Lo explicamos y, si acepta, abrimos el desinstalador.
+     */
+    private fun askUninstall(act: Activity, file: File, ch: Store.Change) {
+        AlertDialog.Builder(act)
+            .setTitle("Es una versión anterior")
+            .setMessage("De ${ch.label} tenés la ${ch.fromText}, y este archivo es la ${ch.toText}, que es más vieja.\n\n" +
+                "Android no deja instalar una versión anterior encima de una más nueva. Para hacerlo, primero hay que " +
+                "desinstalar la que tenés (se borran sus datos y su configuración). Después se instala esta sola.")
+            .setPositiveButton("Desinstalar la actual") { _, _ ->
+                try {
+                    @Suppress("DEPRECATION")
+                    act.startActivity(Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:${ch.pkg}")))
+                    afterUninstall = file to ch.pkg
+                    afterUninstallAt = SystemClock.elapsedRealtime()
+                } catch (_: Exception) {
+                    Ui.toast(act, "No se pudo abrir el desinstalador")
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     private fun setPhase(p: Phase) {
         phase = p
         stateListener?.invoke()
@@ -124,6 +167,7 @@ object Installer {
     private fun reset() {
         main.removeCallbacks(watcher)
         current = null
+        change = null
         sessionId = -1
         confirmShown = false
         setPhase(Phase.IDLE)

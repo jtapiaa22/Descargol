@@ -160,6 +160,51 @@ object Store {
         null
     }
 
+    /** Versión de una app instalada. */
+    class Installed(val code: Long, val name: String)
+
+    fun installed(ctx: Context, pkg: String): Installed? = try {
+        val pi = ctx.packageManager.getPackageInfo(pkg, 0)
+        @Suppress("DEPRECATION")
+        Installed(if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong(), pi.versionName ?: "")
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    }
+
+    /** Qué pasa si se instala un APK: app nueva, actualización, la misma versión o una versión anterior. */
+    class Change(val label: String, val pkg: String, val from: Installed?, val toName: String, val toCode: Long) {
+        enum class Kind { NEW, UPDATE, SAME, DOWNGRADE }
+
+        /** Se compara por el número interno (versionCode), que es lo que mira Android; el nombre es solo para mostrar. */
+        val kind: Kind
+            get() = when {
+                from == null -> Kind.NEW
+                toCode > from.code -> Kind.UPDATE
+                toCode == from.code -> Kind.SAME
+                else -> Kind.DOWNGRADE
+            }
+
+        /** "v1.2" o, si los dos nombres son iguales pero el número no, "v1.2 (35)" para que se note la diferencia. */
+        private fun v(name: String, code: Long): String {
+            val clash = name.isNotBlank() && from != null && from.name == toName && from.code != toCode
+            val n = name.ifBlank { code.toString() }
+            return if (clash) "v$n ($code)" else "v$n"
+        }
+
+        val fromText get() = from?.let { v(it.name, it.code) } ?: ""
+        val toText get() = v(toName, toCode)
+
+        /** Una línea para mostrar antes y durante la instalación. */
+        fun describe(): String = when (kind) {
+            Kind.NEW -> "Vas a instalar la $toText"
+            Kind.UPDATE -> "Actualización: tenés la $fromText y vas a instalar la $toText"
+            Kind.SAME -> "Ya tenés esta versión ($toText): se vuelve a instalar"
+            Kind.DOWNGRADE -> "Versión anterior: tenés la $fromText y esta es la $toText"
+        }
+    }
+
+    fun change(ctx: Context, info: ApkInfo) = Change(info.label, info.pkg, installed(ctx, info.pkg), info.version, info.versionCode)
+
     fun installedVersion(ctx: Context, pkg: String): Long? = try {
         val pi = ctx.packageManager.getPackageInfo(pkg, 0)
         @Suppress("DEPRECATION")

@@ -382,25 +382,33 @@ class DownloadActivity : Activity() {
             title.text = info.label
             subtitle.text = "${f.name}  ·  v${info.version}  ·  ${Ui.size(f.length())}"
             if (info.icon != null) showIcon(info.icon, framed = false) else showIcon(getDrawable(R.drawable.ic_file), framed = true)
-            val installed = Store.installedVersion(this, info.pkg)
-            when {
-                installed == null -> {
-                    status.text = "Descarga completa ✓"
+            val ch = Store.change(this, info)
+            when (ch.kind) {
+                Store.Change.Kind.NEW -> {
+                    status.text = "Descarga completa ✓\n${ch.describe()}"
                     setButtons(Triple("Instalar", { Installer.install(this, f) }, null),
                         Triple("Eliminar", { deleteResult() }, null),
                         Triple("Mis archivos", { openFiles() }, null))
                 }
-                installed >= info.versionCode -> {
-                    status.text = "Instalada ✓  (esta versión ya está en el equipo)"
+                Store.Change.Kind.SAME -> {
+                    status.text = "Instalada ✓  Ya tenés esta versión (${ch.toText})"
                     setButtons(Triple("Abrir app", { Ui.launchApp(this, info.pkg) }, null),
                         Triple("Borrar APK", { deleteResult() }, null),
                         Triple("Reinstalar", { Installer.install(this, f) }, null))
                 }
-                else -> {
-                    status.text = "Descarga completa ✓  (hay una versión anterior instalada)"
+                Store.Change.Kind.UPDATE -> {
+                    status.text = "Descarga completa ✓\n${ch.describe()}"
                     setButtons(Triple("Actualizar", { Installer.install(this, f) }, null),
                         Triple("Eliminar", { deleteResult() }, null),
                         Triple("Mis archivos", { openFiles() }, null))
+                }
+                Store.Change.Kind.DOWNGRADE -> {
+                    // Android no la deja instalar encima: se ofrece desinstalar la actual (Installer lo explica).
+                    status.setTextColor(getColor(R.color.error))
+                    status.text = "${ch.describe()}, que es más vieja.\nPara instalarla hay que desinstalar la actual."
+                    setButtons(Triple("Instalar", { Installer.install(this, f) }, null),
+                        Triple("Abrir app", { Ui.launchApp(this, info.pkg) }, null),
+                        Triple("Eliminar", { deleteResult() }, null))
                 }
             }
         } else {
@@ -433,20 +441,21 @@ class DownloadActivity : Activity() {
         showLoader()
         progress.visibility = View.VISIBLE
         status.setTextColor(getColor(R.color.text))
+        val line = Installer.change?.describe()?.let { "\n$it" } ?: ""
         when (Installer.phase) {
             Installer.Phase.COPYING -> {
-                status.text = "Preparando la instalación…"
+                status.text = "Preparando la instalación…$line"
                 progress.isIndeterminate = false
                 progress.progress = (Installer.copied * 1000).toInt()
                 percent.text = "${(Installer.copied * 100).toInt()}%"
             }
             Installer.Phase.CONFIRM -> {
-                status.text = "Confirmá la instalación en la ventana de Android"
+                status.text = "Confirmá la instalación en la ventana de Android$line"
                 progress.isIndeterminate = true
                 percent.text = ""
             }
             Installer.Phase.INSTALLING -> {
-                status.text = "Instalando…  puede tardar unos segundos"
+                status.text = "Instalando…  puede tardar unos segundos$line"
                 progress.isIndeterminate = true
                 percent.text = ""
             }
