@@ -6,7 +6,7 @@
 
 <p align="center">
   Descargá e instalá apps en tu TV Box o celular con un código o un enlace.<br>
-  Liviana (menos de 200 KB), rápida y pensada para usarse con el control remoto.
+  Liviana (unos 200 KB), rápida y pensada para usarse con el control remoto.
 </p>
 
 <p align="center">

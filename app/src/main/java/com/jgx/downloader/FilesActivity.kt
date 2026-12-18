@@ -16,9 +16,11 @@ import java.io.File
 /** Lista de archivos descargados: instalar, abrir o borrar. */
 class FilesActivity : Activity() {
 
-    private companion object {
+    companion object {
         /** Menos de esto libre: se avisa en rojo. */
-        const val LOW_SPACE = 500L * 1024 * 1024
+        private const val LOW_SPACE = 500L * 1024 * 1024
+        /** Ruta de un APK para instalar apenas se abre la pantalla (por ejemplo, recibido por LocalSend). */
+        const val EXTRA_INSTALL = "install"
     }
 
     private lateinit var list: LinearLayout
@@ -55,6 +57,12 @@ class FilesActivity : Activity() {
         Installer.onResume(this)
         render()
         renderInstall()
+        // Instalar lo que pidió otra pantalla (una sola vez; solo archivos de nuestra carpeta).
+        intent.getStringExtra(EXTRA_INSTALL)?.let { path ->
+            intent.removeExtra(EXTRA_INSTALL)
+            val f = File(path)
+            if (f.exists() && f.parentFile?.canonicalPath == Store.dir(this).canonicalPath) Installer.install(this, f)
+        }
     }
 
     override fun onDestroy() {
@@ -119,6 +127,7 @@ class FilesActivity : Activity() {
                 .setTitle("$verb $label")
                 .setView(box)
                 .setPositiveButton("Ocultar") { _, _ -> hiddenFor = f } // la instalación sigue; al terminar avisa
+                .setNegativeButton("Cancelar") { _, _ -> Installer.cancel() }
                 .setCancelable(false)
                 .show()
             installDialog?.setOnDismissListener { installDialog = null; installStatus = null; installBar = null }
@@ -135,9 +144,15 @@ class FilesActivity : Activity() {
                 bar.progress = (Installer.copied * 1000).toInt()
             }
             Installer.Phase.CONFIRM -> { text.text = "Confirmá la instalación en la ventana de Android$line"; bar.isIndeterminate = true }
-            Installer.Phase.INSTALLING -> { text.text = "Instalando…  puede tardar unos segundos$line"; bar.isIndeterminate = true }
+            Installer.Phase.INSTALLING -> {
+                text.text = "Instalando…  puede tardar unos segundos. Ya no se puede cancelar.$line"
+                bar.isIndeterminate = true
+            }
             Installer.Phase.IDLE -> {}
         }
+        // Una vez que Android está instalando, ya no se puede frenar: se saca el botón.
+        installDialog?.getButton(AlertDialog.BUTTON_NEGATIVE)?.visibility =
+            if (Installer.canCancel()) View.VISIBLE else View.GONE
     }
 
     /** APKs que ya no hacen falta: la app está instalada en esa versión o en una más nueva. */

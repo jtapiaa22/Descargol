@@ -61,6 +61,32 @@ object Installer {
 
     fun isBusy() = phase != Phase.IDLE
 
+    /** El usuario canceló: la copia se corta y la sesión (si llegó a crearse) se descarta. */
+    @Volatile private var cancelled = false
+    /** Sesiones canceladas: si Android igual pide confirmación para alguna, no se muestra. */
+    private val cancelledSessions = java.util.Collections.synchronizedSet(HashSet<Int>())
+
+    /**
+     * Se puede cancelar mientras se copia el APK y mientras Android espera la confirmación. Una vez que el usuario
+     * tocó "Instalar" en la ventana de Android ([Phase.INSTALLING]), Android no deja frenarla.
+     */
+    fun canCancel() = phase == Phase.COPYING || phase == Phase.CONFIRM
+
+    fun cancel() {
+        if (!canCancel()) return
+        cancelled = true
+        abandon(sessionId)
+        finish(false, "Instalación cancelada")
+    }
+
+    private fun abandon(id: Int) {
+        if (id < 0) return
+        cancelledSessions.add(id)
+        try { app?.packageManager?.packageInstaller?.abandonSession(id) } catch (_: Exception) {}
+    }
+
+    internal fun wasCancelled(id: Int) = id in cancelledSessions
+
     fun install(act: Activity, file: File) {
         if (isBusy()) {
             Ui.toast(act, "Ya se está instalando una app, esperá a que termine")
@@ -92,16 +118,20 @@ object Installer {
         change = ch
         copied = 0f
         confirmShown = false
+        cancelled = false
         setPhase(Phase.COPYING)
         Thread {
             try {
                 val id = sessionInstall(ctx, file)
                 main.post {
+                    // Si se canceló justo mientras se confirmaba la sesión, se descarta igual.
+                    if (cancelled) { abandon(id); return@post }
                     sessionId = id
                     if (phase == Phase.COPYING) setPhase(Phase.CONFIRM)
                 }
             } catch (e: Exception) {
                 main.post {
+                    if (cancelled) return@post // lo cortó el usuario: no probamos el método alternativo
                     reset()
                     legacyInstall(act, file)
                 }
@@ -242,6 +272,7 @@ object Installer {
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
+                        if (cancelled) throw java.io.IOException("cancelada")
                         out.write(buf, 0, n)
                         done += n
                         val now = SystemClock.elapsedRealtime()
@@ -254,6 +285,7 @@ object Installer {
                 }
                 session.fsync(out)
             }
+            if (cancelled) throw java.io.IOException("cancelada")
             val intent = Intent(ctx, InstallReceiver::class.java).putExtra("path", file.absolutePath)
             var flags = PendingIntent.FLAG_UPDATE_CURRENT
             if (Build.VERSION.SDK_INT >= 31) flags = flags or PendingIntent.FLAG_MUTABLE
@@ -309,6 +341,8 @@ class InstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                // Instalación que el usuario canceló en Descargol: no le mostramos la ventana de Android.
+                if (Installer.wasCancelled(intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))) return
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
                     ctx.startActivity(confirm)

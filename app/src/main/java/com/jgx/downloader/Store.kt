@@ -26,6 +26,17 @@ object Store {
             .filter { it.isFile && !isWorkFile(it.name) }
             .sortedByDescending { it.lastModified() }
 
+    /** Un nombre libre en [dir]: "app.apk", "app (1).apk"… Tampoco uno que usa una descarga a medias (su .part). */
+    fun unique(dir: File, name: String): File {
+        var f = File(dir, name)
+        if (!f.exists() && !File(dir, f.name + ".part").exists()) return f
+        val base = name.substringBeforeLast('.')
+        val ext = name.substringAfterLast('.', "").let { if (it.isEmpty() || it == name) "" else ".$it" }
+        var i = 1
+        while (f.exists() || File(dir, f.name + ".part").exists()) f = File(dir, "$base ($i)$ext").also { i++ }
+        return f
+    }
+
     /** Archivos internos de las descargas a medias (no se muestran). */
     private fun isWorkFile(n: String) = n.endsWith(".part") || n.endsWith(".part.info") || n.endsWith(".info.tmp")
 

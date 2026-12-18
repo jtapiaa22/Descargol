@@ -17,6 +17,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -41,6 +42,7 @@ class MainActivity : Activity() {
     private var checking = false
 
     private var receiver: Remote.Receiver? = null
+    private var localSend: LocalSend? = null
     private var remoteHint: TextView? = null
     private var remoteBox: View? = null
     private var remoteQr: ImageView? = null
@@ -102,6 +104,7 @@ class MainActivity : Activity() {
             remoteBox = findViewById(R.id.remoteBox)
             remoteQr = findViewById(R.id.remoteQr)
             receiver = Remote.Receiver(this) { input, from -> onRemote(input, from) }
+            localSend = LocalSend(this, localSendUi)
         }
 
         tabCode.setOnClickListener { setMode(false) }
@@ -188,6 +191,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         renderRecents()
+        localSend?.start()
         receiver?.let {
             it.start()
             val ip = Remote.localIp()
@@ -198,7 +202,98 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         receiver?.stop()
+        localSend?.stop() // si está recibiendo, se apaga recién al terminar
         super.onPause()
+    }
+
+    // ------------------------------------------------------------------ recibir con LocalSend
+
+    private var lsDialog: AlertDialog? = null
+    private var lsBar: ProgressBar? = null
+    private var lsText: TextView? = null
+
+    private val localSendUi = object : LocalSend.Listener {
+        override fun onOffer(offer: LocalSend.Offer, answer: (Boolean) -> Unit) {
+            if (isFinishing || isDestroyed) { answer(false); return }
+            lsDialog?.dismiss()
+            val n = offer.items.size
+            val list = offer.items.take(8).joinToString("\n") { "• ${it.name}  (${Ui.size(maxOf(0L, it.size))})" } +
+                if (n > 8) "\n… y ${n - 8} más" else ""
+            var answered = false
+            fun reply(a: Boolean) { if (!answered) { answered = true; answer(a) } }
+            lsDialog = AlertDialog.Builder(this@MainActivity)
+                .setTitle("${offer.from} quiere mandarte ${if (n == 1) "un archivo" else "$n archivos"}")
+                .setMessage("$list\n\nTotal: ${Ui.size(offer.total)}")
+                .setPositiveButton("Aceptar") { _, _ -> reply(true); showReceiving(offer) }
+                .setNegativeButton("Rechazar") { _, _ -> reply(false) }
+                .setOnCancelListener { reply(false) }
+                .show()
+        }
+
+        override fun onProgress(offer: LocalSend.Offer, done: Long) {
+            val bar = lsBar ?: return
+            val pct = if (offer.total > 0) (done * 100 / offer.total).toInt() else 0
+            bar.isIndeterminate = offer.total <= 0
+            bar.progress = pct
+            lsText?.text = "${Ui.size(done)} de ${Ui.size(offer.total)}  ·  $pct%"
+        }
+
+        override fun onFinished(offer: LocalSend.Offer, saved: List<java.io.File>, error: String?) {
+            lsDialog?.dismiss()
+            lsDialog = null
+            lsBar = null
+            lsText = null
+            if (isFinishing || isDestroyed) return
+            if (error != null) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(if (error.startsWith("Se canceló")) "Envío cancelado" else "No se pudo recibir")
+                    .setMessage(if (saved.isEmpty()) error else "$error\n\nLlegaron bien: ${saved.joinToString(", ") { it.name }}")
+                    .setPositiveButton("Aceptar", null).show()
+                return
+            }
+            if (saved.isEmpty()) return // rechazado o sin respuesta
+            val apk = saved.singleOrNull()?.takeIf { it.name.endsWith(".apk", true) }
+            val b = AlertDialog.Builder(this@MainActivity)
+                .setTitle(if (saved.size == 1) "Recibiste ${saved[0].name}" else "Recibiste ${saved.size} archivos")
+                .setMessage("De ${offer.from}  ·  ${Ui.size(saved.sumOf { it.length() })}\nQuedaron en Mis archivos.")
+                .setNegativeButton("Cerrar", null)
+            if (apk != null) {
+                // Se instala desde Mis archivos, que muestra el cargador, el botón Cancelar y el resultado.
+                b.setPositiveButton("Instalar") { _, _ ->
+                    startActivity(Intent(this@MainActivity, FilesActivity::class.java)
+                        .putExtra(FilesActivity.EXTRA_INSTALL, apk.absolutePath))
+                }
+                b.setNeutralButton("Mis archivos") { _, _ -> startActivity(Intent(this@MainActivity, FilesActivity::class.java)) }
+            } else {
+                b.setPositiveButton("Mis archivos") { _, _ -> startActivity(Intent(this@MainActivity, FilesActivity::class.java)) }
+            }
+            b.show()
+        }
+
+        override fun onText(text: String, from: String) {
+            if (isFinishing || isDestroyed) return
+            val input = Remote.clean(text)
+            if (input != null) { onRemote(input, from); return }
+            AlertDialog.Builder(this@MainActivity).setTitle("Mensaje de $from").setMessage(text)
+                .setPositiveButton("Aceptar", null).show()
+        }
+    }
+
+    private fun showReceiving(offer: LocalSend.Offer) {
+        val pad = Ui.dp(this, 22)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; isIndeterminate = true }
+        val txt = TextView(this).apply { setTextColor(getColor(R.color.text_dim)); textSize = 14f; text = "Esperando el primer archivo…" }
+        box.addView(bar)
+        box.addView(txt)
+        lsBar = bar
+        lsText = txt
+        lsDialog = AlertDialog.Builder(this)
+            .setTitle("Recibiendo de ${offer.from}")
+            .setView(box)
+            .setNegativeButton("Cancelar") { _, _ -> localSend?.cancel() }
+            .setCancelable(false)
+            .show()
     }
 
     // ------------------------------------------------------------------ envío celular → tele
@@ -216,7 +311,8 @@ class MainActivity : Activity() {
         text.append("Mandá un link desde cualquier celular, también iPhone", android.text.style.ForegroundColorSpan(getColor(R.color.text)), 0)
         text.append("\n\nEscaneá el código con la cámara y pegá ahí el link o el código. O entrá a ")
         text.append(url.removePrefix("http://"), android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0)
-        text.append(" desde el navegador.\n\nCon Descargol en el teléfono también podés tocar «Enviar a la tele».")
+        text.append(" desde el navegador.\n\nCon Descargol en el teléfono también podés tocar «Enviar a la tele». " +
+            "Y con LocalSend podés mandarle archivos: aparece como «${Remote.deviceName()}».")
         remoteHint?.text = text
     }
 

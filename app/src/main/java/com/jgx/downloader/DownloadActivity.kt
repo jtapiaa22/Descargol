@@ -253,7 +253,7 @@ class DownloadActivity : Activity() {
             first.close()
             throw IOException("No hay espacio suficiente: se necesitan ${Ui.size(needed)} y quedan ${Ui.size(dir.usableSpace)}")
         }
-        val part = prev?.part ?: File(dir, unique(dir, name).name + ".part")
+        val part = prev?.part ?: File(dir, Store.unique(dir, name).name + ".part")
         var target = File(dir, part.name.removeSuffix(".part"))
 
         ui {
@@ -301,7 +301,7 @@ class DownloadActivity : Activity() {
             same.setLastModified(System.currentTimeMillis())
             target = same
         } else {
-            if (target.exists()) target = unique(dir, target.name)
+            if (target.exists()) target = Store.unique(dir, target.name)
             if (!part.renameTo(target)) throw IOException("No se pudo guardar el archivo")
         }
 
@@ -445,6 +445,9 @@ class DownloadActivity : Activity() {
     private fun installingThis() = Installer.isBusy() && Installer.current == result
 
     /** Mientras se instala, el cargador y en qué paso está (Android no muestra nada después de confirmar). */
+    /** Qué botones muestra el cargador de instalación (para no rehacerlos en cada avance de la copia). */
+    private var installButtonsCancel = false
+
     private fun renderInstall() {
         if (isFinishing || isDestroyed || result == null) return
         if (!installingThis()) { showDone(); return }
@@ -466,15 +469,18 @@ class DownloadActivity : Activity() {
                 percent.text = ""
             }
             Installer.Phase.INSTALLING -> {
-                status.text = "Instalando…  puede tardar unos segundos$line"
+                status.text = "Instalando…  puede tardar unos segundos. Ya no se puede cancelar.$line"
                 progress.isIndeterminate = true
                 percent.text = ""
             }
             Installer.Phase.IDLE -> {}
         }
-        if (first) {
-            setButtons(Triple("Volver", { finish() }, null))
-            btn1.requestFocus()
+        val cancellable = Installer.canCancel()
+        if (first || cancellable != installButtonsCancel) {
+            installButtonsCancel = cancellable
+            if (cancellable) setButtons(Triple("Volver", { finish() }, null), Triple("Cancelar", { Installer.cancel() }, null))
+            else setButtons(Triple("Volver", { finish() }, null))
+            if (first) btn1.requestFocus()
         }
     }
 
@@ -613,16 +619,6 @@ class DownloadActivity : Activity() {
 
     private fun hostOf(url: String?) = try { URL(url).host.removePrefix("www.") } catch (_: Exception) { url ?: "" }
 
-    private fun unique(dir: File, name: String): File {
-        var f = File(dir, name)
-        if (!f.exists() && !File(dir, f.name + ".part").exists()) return f
-        val base = name.substringBeforeLast('.')
-        val ext = name.substringAfterLast('.', "").let { if (it.isEmpty() || it == name) "" else ".$it" }
-        var i = 1
-        // Tampoco un nombre que usa una descarga a medias (su .part).
-        while (f.exists() || File(dir, f.name + ".part").exists()) f = File(dir, "$base ($i)$ext").also { i++ }
-        return f
-    }
 
     private fun describe(e: Exception): String {
         // El error real puede venir envuelto (por ejemplo, disco lleno al escribir).
