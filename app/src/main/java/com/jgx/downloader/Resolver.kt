@@ -121,19 +121,41 @@ object Resolver {
         else "https://api.github.com/repos/$owner/$repo/releases/tags/$tag"
         val (json, _) = Net.getText(api, mapOf("Accept" to "application/vnd.github+json"))
         val assets: JSONArray = JSONObject(json).optJSONArray("assets") ?: JSONArray()
-        var best: String? = null
-        for (i in 0 until assets.length()) {
-            val a = assets.getJSONObject(i)
-            val name = a.optString("name").lowercase()
-            val link = a.optString("browser_download_url")
-            if (name.endsWith(".apk")) {
-                // Preferimos builds universales o ARM (lo típico en TV Box).
-                if (best == null || name.contains("universal") || name.contains("armeabi-v7a")) best = link
-            }
-        }
-        best
+        val apks = (0 until assets.length()).map { assets.getJSONObject(it) }
+            .map { it.optString("name") to it.optString("browser_download_url") }
+            .filter { it.first.endsWith(".apk", true) }
+        pickApk(apks, android.os.Build.SUPPORTED_ABIS?.toList() ?: emptyList())
     } catch (_: Exception) {
         null
+    }
+
+    /** Arquitecturas y cómo suelen aparecer en el nombre del APK. Las de 64 bits van antes (x86 está dentro de x86_64). */
+    private val ABI_NAMES = listOf(
+        "arm64-v8a" to listOf("arm64-v8a", "arm64", "aarch64", "armv8"),
+        "armeabi-v7a" to listOf("armeabi-v7a", "armeabi", "armv7", "arm32"),
+        "x86_64" to listOf("x86_64", "x86-64", "x64"),
+        "x86" to listOf("x86")
+    )
+
+    /**
+     * Elige entre los APK de una release ([name] to [url]) el que sirve en este equipo ([abis]: de la más preferida
+     * a la menos, como Build.SUPPORTED_ABIS). Primero el de la arquitectura principal, después uno universal
+     * (sin arquitectura en el nombre), después el de otra arquitectura compatible. Nunca uno incompatible si hay otro.
+     */
+    fun pickApk(apks: List<Pair<String, String>>, abis: List<String>): String? {
+        fun score(name: String): Int {
+            val n = name.lowercase()
+            val abi = ABI_NAMES.firstOrNull { (_, aliases) -> aliases.any { n.contains(it) } }?.first
+                ?: return 85 // universal o sin arquitectura
+            val i = abis.indexOf(abi)
+            return when {
+                abis.isEmpty() -> 50
+                i == 0 -> 100
+                i > 0 -> 80 - i
+                else -> 0 // no corre en este equipo
+            }
+        }
+        return apks.maxByOrNull { score(it.first) }?.second
     }
 
     /**

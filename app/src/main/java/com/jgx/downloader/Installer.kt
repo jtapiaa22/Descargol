@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import java.io.File
@@ -18,44 +19,149 @@ import java.io.File
 /**
  * Instalación de APKs sin AndroidX: usa PackageInstaller (sesiones) y, si falla,
  * el intent clásico con un ContentProvider propio.
+ *
+ * Una instalación pasa por [Phase]: se copia el APK al sistema (puede tardar con apps grandes), Android pide
+ * confirmación y después instala sin mostrar nada. Las pantallas muestran un cargador mientras tanto.
  */
 object Installer {
+    enum class Phase { IDLE, COPYING, CONFIRM, INSTALLING }
+
     /** Se llama en el hilo principal con el resultado de la última instalación. */
     var listener: ((ok: Boolean, msg: String) -> Unit)? = null
+    /** Se llama en el hilo principal cuando cambia [phase] o el avance de la copia. */
+    var stateListener: (() -> Unit)? = null
 
+    /** Todo esto se lee y se cambia solo en el hilo principal. */
+    var phase = Phase.IDLE
+        private set
+    /** Archivo que se está instalando (null si [phase] es IDLE). */
+    var current: File? = null
+        private set
+    /** Avance de la copia al sistema, de 0 a 1 (en [Phase.COPYING]). */
+    var copied = 0f
+        private set
+
+    private var sessionId = -1
+    /** Android mostró su ventana de confirmación: al volver a la app, ya está instalando. */
+    private var confirmShown = false
+    private var app: Context? = null
+
+    /** APK a instalar cuando el usuario vuelva de habilitar el permiso (solo si fue a la configuración). */
     private var pending: File? = null
+    private var pendingAt = 0L
+    private const val PENDING_FOR_MS = 10 * 60 * 1000L
     private val main = Handler(Looper.getMainLooper())
 
+    fun isBusy() = phase != Phase.IDLE
+
     fun install(act: Activity, file: File) {
+        if (isBusy()) {
+            Ui.toast(act, "Ya se está instalando una app, esperá a que termine")
+            return
+        }
         if (Build.VERSION.SDK_INT >= 26 && !act.packageManager.canRequestPackageInstalls()) {
-            pending = file
+            pending = null
             AlertDialog.Builder(act)
                 .setTitle("Permitir instalaciones")
                 .setMessage("Para instalar apps, Android necesita que habilites \"Instalar apps desconocidas\" " +
                     "para Descargol. Se abrirá la configuración: activalo y volvé con Atrás.")
-                .setPositiveButton("Abrir configuración") { _, _ -> openUnknownSources(act) }
+                .setPositiveButton("Abrir configuración") { _, _ ->
+                    pending = file
+                    pendingAt = SystemClock.elapsedRealtime()
+                    openUnknownSources(act)
+                }
                 .setNegativeButton("Cancelar", null)
                 .show()
             return
         }
-        Ui.toast(act, "Preparando instalación…")
-        val app = act.applicationContext
+        val ctx = act.applicationContext
+        app = ctx
+        current = file
+        copied = 0f
+        confirmShown = false
+        setPhase(Phase.COPYING)
         Thread {
             try {
-                sessionInstall(app, file)
+                val id = sessionInstall(ctx, file)
+                main.post {
+                    sessionId = id
+                    if (phase == Phase.COPYING) setPhase(Phase.CONFIRM)
+                }
             } catch (e: Exception) {
-                main.post { legacyInstall(act, file) }
+                main.post {
+                    reset()
+                    legacyInstall(act, file)
+                }
             }
         }.start()
     }
 
-    /** Llamar en onResume: si veníamos de habilitar el permiso, reintenta. */
-    fun resumePending(act: Activity) {
+    /**
+     * Llamar en onResume. Si veníamos de habilitar el permiso, reintenta. Si veníamos de la ventana de
+     * confirmación de Android, la instalación sigue por detrás: pasa a [Phase.INSTALLING].
+     */
+    fun onResume(act: Activity) {
+        if (phase == Phase.CONFIRM && confirmShown) {
+            setPhase(Phase.INSTALLING)
+            watch()
+        }
         val f = pending ?: return
+        if (SystemClock.elapsedRealtime() - pendingAt > PENDING_FOR_MS || !f.exists()) {
+            pending = null // pasó mucho tiempo o ya no está: no instalamos algo que el usuario no espera
+            return
+        }
         if (Build.VERSION.SDK_INT >= 26 && act.packageManager.canRequestPackageInstalls()) {
             pending = null
             install(act, f)
         }
+    }
+
+    private fun setPhase(p: Phase) {
+        phase = p
+        stateListener?.invoke()
+    }
+
+    private fun reset() {
+        main.removeCallbacks(watcher)
+        current = null
+        sessionId = -1
+        confirmShown = false
+        setPhase(Phase.IDLE)
+    }
+
+    /**
+     * Respaldo por si Android no avisa el resultado (pasa en algunos equipos si se cierra la ventana de
+     * confirmación con Atrás): si la sesión desaparece y no llegó nada, se mira si la app quedó instalada.
+     */
+    private var missing = 0
+    private var watchStart = 0L
+    private val watcher = object : Runnable {
+        override fun run() {
+            if (phase != Phase.INSTALLING) return
+            val ctx = app ?: return
+            val info = try { ctx.packageManager.packageInstaller.getSessionInfo(sessionId) } catch (_: Exception) { null }
+            missing = if (info == null) missing + 1 else 0
+            when {
+                missing >= 2 -> finishUnknown(ctx)
+                SystemClock.elapsedRealtime() - watchStart > 10 * 60 * 1000L -> finish(false, "La instalación no respondió")
+                else -> main.postDelayed(this, 1500)
+            }
+        }
+    }
+
+    private fun watch() {
+        missing = 0
+        watchStart = SystemClock.elapsedRealtime()
+        main.removeCallbacks(watcher)
+        main.postDelayed(watcher, 1500)
+    }
+
+    private fun finishUnknown(ctx: Context) {
+        val f = current
+        val info = f?.let { Store.apkInfo(ctx, it) }
+        val installed = info?.let { Store.installedVersion(ctx, it.pkg) }
+        if (info != null && installed != null && installed >= info.versionCode) finish(true, "Instalada")
+        else finish(false, "Instalación cancelada")
     }
 
     private fun openUnknownSources(act: Activity) {
@@ -73,15 +179,35 @@ object Installer {
         Ui.toast(act, "No se pudo abrir la configuración")
     }
 
-    private fun sessionInstall(ctx: Context, file: File) {
+    /** Copia el APK a una sesión nueva y la confirma. Devuelve el id de la sesión. Corre fuera del hilo principal. */
+    private fun sessionInstall(ctx: Context, file: File): Int {
         val pi = ctx.packageManager.packageInstaller
+        // Sesiones nuestras que quedaron colgadas (por ejemplo, si se cerró la app a mitad): ocupan espacio.
+        for (s in pi.mySessions) try { pi.abandonSession(s.sessionId) } catch (_: Exception) {}
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        params.setSize(file.length())
+        val size = file.length()
+        params.setSize(size)
         val id = pi.createSession(params)
         val session = pi.openSession(id)
         try {
-            session.openWrite("base.apk", 0, file.length()).use { out ->
-                file.inputStream().use { it.copyTo(out, 256 * 1024) }
+            session.openWrite("base.apk", 0, size).use { out ->
+                file.inputStream().use { input ->
+                    val buf = ByteArray(256 * 1024)
+                    var done = 0L
+                    var lastPost = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastPost > 100 && size > 0) {
+                            lastPost = now
+                            val f = done.toFloat() / size
+                            main.post { if (phase == Phase.COPYING) { copied = f; stateListener?.invoke() } }
+                        }
+                    }
+                }
                 session.fsync(out)
             }
             val intent = Intent(ctx, InstallReceiver::class.java).putExtra("path", file.absolutePath)
@@ -89,6 +215,7 @@ object Installer {
             if (Build.VERSION.SDK_INT >= 31) flags = flags or PendingIntent.FLAG_MUTABLE
             val p = PendingIntent.getBroadcast(ctx, id, intent, flags)
             session.commit(p.intentSender)
+            return id
         } catch (e: Exception) {
             session.abandon()
             throw e
@@ -111,7 +238,24 @@ object Installer {
         }
     }
 
-    internal fun deliver(ok: Boolean, msg: String) = main.post { listener?.invoke(ok, msg) }
+    internal fun confirmShowing() = main.post {
+        if (phase == Phase.COPYING || phase == Phase.CONFIRM) {
+            confirmShown = true
+            if (phase == Phase.COPYING) setPhase(Phase.CONFIRM)
+        }
+    }
+
+    /** Resultado final: vuelve a IDLE y avisa. */
+    private fun finish(ok: Boolean, msg: String) {
+        if (phase == Phase.IDLE) return
+        reset()
+        listener?.invoke(ok, msg)
+    }
+
+    internal fun deliver(ok: Boolean, msg: String) = main.post {
+        if (phase == Phase.IDLE) listener?.invoke(ok, msg) // resultado de una instalación anterior: solo se avisa
+        else finish(ok, msg)
+    }
 }
 
 class InstallReceiver : BroadcastReceiver() {
@@ -124,6 +268,7 @@ class InstallReceiver : BroadcastReceiver() {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
                     ctx.startActivity(confirm)
+                    Installer.confirmShowing()
                 } catch (e: Exception) {
                     Installer.deliver(false, "No se pudo mostrar el instalador")
                 }

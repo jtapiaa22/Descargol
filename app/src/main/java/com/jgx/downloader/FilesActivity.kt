@@ -26,6 +26,7 @@ class FilesActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_files)
+        Ui.fitSystemBars(this)
         list = findViewById(R.id.list)
         info = findViewById(R.id.info)
         empty = findViewById(R.id.empty)
@@ -38,8 +39,88 @@ class FilesActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        Installer.resumePending(this)
+        Installer.listener = resultListener
+        Installer.stateListener = stateListener
+        Installer.onResume(this)
         render()
+        renderInstall()
+    }
+
+    override fun onDestroy() {
+        if (Installer.listener === resultListener) Installer.listener = null
+        if (Installer.stateListener === stateListener) Installer.stateListener = null
+        installDialog?.dismiss()
+        installDialog = null
+        super.onDestroy()
+    }
+
+    private val resultListener: (Boolean, String) -> Unit = { _, _ -> if (!isDestroyed) render() }
+    private val stateListener: () -> Unit = { renderInstall() }
+    /** Instalación cuya ventana el usuario ocultó: no se vuelve a mostrar. */
+    private var hiddenFor: File? = null
+    private var installDialog: AlertDialog? = null
+    private var installStatus: TextView? = null
+    private var installBar: android.widget.ProgressBar? = null
+
+    /** Ventana con el cargador mientras se instala (Android no muestra nada después de confirmar). */
+    private fun renderInstall() {
+        if (isFinishing || isDestroyed) return
+        val f = Installer.current
+        if (!Installer.isBusy() || f == null) {
+            hiddenFor = null
+            installDialog?.dismiss()
+            installDialog = null
+            return
+        }
+        if (hiddenFor == f) return
+        if (installDialog == null) {
+            val pad = Ui.dp(this, 22)
+            val loader = LoaderView(this)
+            val text = TextView(this).apply { textSize = 15f; setTextColor(getColor(R.color.text)) }
+            val bar = android.widget.ProgressBar(this, null, 0, android.R.style.Widget_Material_ProgressBar_Horizontal).apply {
+                max = 1000
+                progressDrawable = getDrawable(R.drawable.progress)
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.accent))
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(loader, LinearLayout.LayoutParams(Ui.dp(this@FilesActivity, 56), Ui.dp(this@FilesActivity, 56)))
+                addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = Ui.dp(this@FilesActivity, 16)
+                })
+            }
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(pad, pad, pad, pad / 2)
+                addView(row)
+                addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this@FilesActivity, 10)).apply {
+                    topMargin = Ui.dp(this@FilesActivity, 18)
+                })
+            }
+            val label = Store.cachedApkInfo(f).second?.label ?: f.name
+            installDialog = AlertDialog.Builder(this)
+                .setTitle("Instalando $label")
+                .setView(box)
+                .setPositiveButton("Ocultar") { _, _ -> hiddenFor = f } // la instalación sigue; al terminar avisa
+                .setCancelable(false)
+                .show()
+            installDialog?.setOnDismissListener { installDialog = null; installStatus = null; installBar = null }
+            installStatus = text
+            installBar = bar
+        }
+        val text = installStatus ?: return
+        val bar = installBar ?: return
+        when (Installer.phase) {
+            Installer.Phase.COPYING -> {
+                text.text = "Preparando la instalación…  ${(Installer.copied * 100).toInt()}%"
+                bar.isIndeterminate = false
+                bar.progress = (Installer.copied * 1000).toInt()
+            }
+            Installer.Phase.CONFIRM -> { text.text = "Confirmá la instalación en la ventana de Android"; bar.isIndeterminate = true }
+            Installer.Phase.INSTALLING -> { text.text = "Instalando…  puede tardar unos segundos"; bar.isIndeterminate = true }
+            Installer.Phase.IDLE -> {}
+        }
     }
 
     private fun render() {

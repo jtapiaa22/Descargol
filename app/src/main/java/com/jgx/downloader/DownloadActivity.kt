@@ -76,10 +76,12 @@ class DownloadActivity : Activity() {
     /** Quedó una parte bajada que "Reintentar" puede continuar. */
     private var canContinue = false
     private val installListener: (Boolean, String) -> Unit = { ok, msg -> onInstallResult(ok, msg) }
+    private val installState: () -> Unit = { renderInstall() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_download)
+        Ui.fitSystemBars(this)
         icon = findViewById(R.id.icon)
         iconBox = findViewById(R.id.iconBox)
         loader = findViewById(R.id.loader)
@@ -94,10 +96,7 @@ class DownloadActivity : Activity() {
         btn3 = findViewById(R.id.btn3)
         Ui.zoomOnFocus(btn1, btn2, btn3)
 
-        // En pantallas anchas (TV) la tarjeta no ocupa todo el ancho.
-        val card = findViewById<View>(R.id.card)
-        val widthDp = resources.configuration.screenWidthDp
-        if (widthDp > 720) card.layoutParams = card.layoutParams.apply { width = Ui.dp(this@DownloadActivity, 640) }
+        fitCard(resources.configuration)
 
         input = intent.getStringExtra(EXTRA_INPUT)
         directUrl = intent.getStringExtra(EXTRA_URL)
@@ -106,13 +105,26 @@ class DownloadActivity : Activity() {
         intent.getStringExtra(EXTRA_REFERER)?.let { headers["Referer"] = it }
         confirmed = directUrl != null
 
-        Installer.listener = installListener
         startWork()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        fitCard(newConfig) // girar o dividir la pantalla no recrea esta pantalla (así no se corta la descarga)
+    }
+
+    /** En pantallas anchas (TV) la tarjeta no ocupa todo el ancho. */
+    private fun fitCard(cfg: android.content.res.Configuration) {
+        val card = findViewById<View>(R.id.card)
+        val w = if (cfg.screenWidthDp > 720) Ui.dp(this, 640) else android.view.ViewGroup.LayoutParams.MATCH_PARENT
+        if (card.layoutParams.width != w) card.layoutParams = card.layoutParams.apply { width = w }
     }
 
     override fun onResume() {
         super.onResume()
-        Installer.resumePending(this)
+        Installer.listener = installListener
+        Installer.stateListener = installState
+        Installer.onResume(this)
         if (!running && result != null) showDone()
     }
 
@@ -122,6 +134,7 @@ class DownloadActivity : Activity() {
         releaseLocks()
         stopDots()
         if (Installer.listener === installListener) Installer.listener = null
+        if (Installer.stateListener === installState) Installer.stateListener = null
         super.onDestroy()
     }
 
@@ -359,6 +372,7 @@ class DownloadActivity : Activity() {
     private fun showDone() {
         val f = result ?: return
         if (!f.exists()) { finish(); return }
+        if (installingThis()) { renderInstall(); return }
         progress.isIndeterminate = false
         progress.progress = 1000
         percent.text = "100%"
@@ -401,11 +415,46 @@ class DownloadActivity : Activity() {
     }
 
     private fun onInstallResult(ok: Boolean, msg: String) {
-        if (isFinishing) return
-        if (ok) showDone()
-        else if (result != null) {
+        if (isFinishing || result == null) return
+        showDone()
+        if (!ok) {
             status.setTextColor(getColor(R.color.error))
             status.text = msg
+        }
+    }
+
+    private fun installingThis() = Installer.isBusy() && Installer.current == result
+
+    /** Mientras se instala, el cargador y en qué paso está (Android no muestra nada después de confirmar). */
+    private fun renderInstall() {
+        if (isFinishing || isDestroyed || result == null) return
+        if (!installingThis()) { showDone(); return }
+        val first = loader.visibility != View.VISIBLE
+        showLoader()
+        progress.visibility = View.VISIBLE
+        status.setTextColor(getColor(R.color.text))
+        when (Installer.phase) {
+            Installer.Phase.COPYING -> {
+                status.text = "Preparando la instalación…"
+                progress.isIndeterminate = false
+                progress.progress = (Installer.copied * 1000).toInt()
+                percent.text = "${(Installer.copied * 100).toInt()}%"
+            }
+            Installer.Phase.CONFIRM -> {
+                status.text = "Confirmá la instalación en la ventana de Android"
+                progress.isIndeterminate = true
+                percent.text = ""
+            }
+            Installer.Phase.INSTALLING -> {
+                status.text = "Instalando…  puede tardar unos segundos"
+                progress.isIndeterminate = true
+                percent.text = ""
+            }
+            Installer.Phase.IDLE -> {}
+        }
+        if (first) {
+            setButtons(Triple("Volver", { finish() }, null))
+            btn1.requestFocus()
         }
     }
 

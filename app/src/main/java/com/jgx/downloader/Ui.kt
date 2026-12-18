@@ -10,6 +10,21 @@ import java.io.File
 import java.util.Locale
 
 object Ui {
+    /**
+     * Desde Android 15 la app se dibuja debajo de la barra de estado y la de navegación, y el teclado ya no
+     * achica la ventana: se deja ese espacio como margen del contenido. Llamar después de setContentView.
+     */
+    fun fitSystemBars(act: Activity) {
+        if (android.os.Build.VERSION.SDK_INT < 35) return
+        val content = act.findViewById<View>(android.R.id.content)
+        content.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            android.view.WindowInsets.CONSUMED
+        }
+    }
+
     fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 
     fun dp(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()

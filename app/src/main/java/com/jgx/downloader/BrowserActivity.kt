@@ -75,6 +75,7 @@ out.sort(function(x,y){return y.s-x.s});return JSON.stringify(out.slice(0,25));}
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_browser)
+        Ui.fitSystemBars(this)
         urlBar = findViewById(R.id.urlBar)
         loadBar = findViewById(R.id.loadBar)
         foundBar = findViewById(R.id.foundBar)

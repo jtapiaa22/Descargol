@@ -20,6 +20,11 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
 
+    private companion object {
+        const val STATE_CODE = "code"
+        const val STATE_URL_MODE = "urlMode"
+    }
+
     private lateinit var codeDisplay: TextView
     private lateinit var urlBox: View
     private lateinit var urlInput: EditText
@@ -30,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var recentEmpty: View
     private lateinit var btnClearRecents: View
     private var firstKey: View? = null
+    private val keyViews = HashMap<String, View>()
     private lateinit var btnUpdate: Button
     private var checking = false
 
@@ -42,6 +48,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        Ui.fitSystemBars(this)
         // Descargas a medias abandonadas y APKs viejos de Descargol: se borran aparte, sin frenar el inicio.
         if (savedInstanceState == null) {
             val app = applicationContext
@@ -64,26 +71,7 @@ class MainActivity : Activity() {
         Ui.zoomOnFocus(btnUpdate)
         if (Updater.shouldAutoCheck(this)) checkUpdates(manual = false)
 
-        val wide = resources.configuration.let { it.screenWidthDp >= 600 && it.screenWidthDp > it.screenHeightDp }
-        if (wide) {
-            findViewById<LinearLayout>(R.id.content).orientation = LinearLayout.HORIZONTAL
-            findViewById<View>(R.id.panelInput).layoutParams =
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f)
-            findViewById<View>(R.id.panelSide).layoutParams =
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = Ui.dp(this@MainActivity, 24)
-                }
-        } else {
-            (findViewById<View>(R.id.panelSide).layoutParams as LinearLayout.LayoutParams).topMargin =
-                Ui.dp(this, 20)
-        }
-        // En TV/monitor el teclado se estira para aprovechar la altura de la pantalla.
-        val rowDp = if (wide) ((resources.configuration.screenHeightDp - 320) / 4).coerceIn(50, 84) else 58
-        if (rowDp >= 64) {
-            codeDisplay.layoutParams.height = Ui.dp(this, 80)
-            codeDisplay.textSize = 44f
-        }
-        buildKeypad(rowDp)
+        applyLayout(resources.configuration)
 
         // Pegar: pensado para celulares; en Android TV casi nunca hay algo en el portapapeles.
         val btnPaste = findViewById<Button>(R.id.btnPaste)
@@ -96,8 +84,10 @@ class MainActivity : Activity() {
         }
         codeDisplay.setOnLongClickListener { paste(); true }
 
-        // Enviar del celular a la tele: el celular manda, la tele (o pantalla sin táctil) recibe.
-        val isPhone = !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) && !wide
+        // Enviar del celular a la tele: el celular manda, la tele (o pantalla sin táctil) recibe. Se decide por el
+        // lado más corto de la pantalla, no por la orientación: un celular acostado sigue siendo celular.
+        val isPhone = !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) &&
+            resources.configuration.smallestScreenWidthDp < 600
         if (isPhone) {
             val btnSend = findViewById<Button>(R.id.btnSend)
             btnSend.visibility = View.VISIBLE
@@ -122,9 +112,65 @@ class MainActivity : Activity() {
         btnBrowser.setOnClickListener { startActivity(Intent(this, BrowserActivity::class.java)) }
         Ui.zoomOnFocus(btnFiles, btnBrowser, findViewById(R.id.btnGo), tabCode, tabUrl)
 
-        setMode(false)
+        // Lo escrito sobrevive si Android recrea la pantalla (el texto de la URL lo guarda el propio EditText).
+        savedInstanceState?.getString(STATE_CODE)?.let { code.append(it); renderCode() }
+        setMode(savedInstanceState?.getBoolean(STATE_URL_MODE) ?: false)
         handleShare(intent)
         if (savedInstanceState == null) firstKey?.requestFocus()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_CODE, code.toString())
+        outState.putBoolean(STATE_URL_MODE, urlMode)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyLayout(newConfig) // al girar no se recrea la pantalla (configChanges): se reacomoda acá
+    }
+
+    private var layoutKey: String? = null
+    private var baseCodeHeight = 0
+    private var baseCodeSize = 0f
+
+    /** Dos columnas en pantallas anchas acostadas; una columna si no. El teclado se estira en pantallas altas. */
+    private fun applyLayout(cfg: Configuration) {
+        val wide = cfg.screenWidthDp >= 600 && cfg.screenWidthDp > cfg.screenHeightDp
+        val rowDp = if (wide) ((cfg.screenHeightDp - 320) / 4).coerceIn(50, 84) else 58
+        val key = "$wide/$rowDp"
+        if (key == layoutKey) return
+        layoutKey = key
+        val content = findViewById<LinearLayout>(R.id.content)
+        val panelInput = findViewById<View>(R.id.panelInput)
+        val panelSide = findViewById<View>(R.id.panelSide)
+        val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+        if (wide) {
+            content.orientation = LinearLayout.HORIZONTAL
+            panelInput.layoutParams = LinearLayout.LayoutParams(0, wrap, 1.1f)
+            panelSide.layoutParams = LinearLayout.LayoutParams(0, wrap, 1f).apply { marginStart = Ui.dp(this@MainActivity, 24) }
+        } else {
+            content.orientation = LinearLayout.VERTICAL
+            panelInput.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, wrap)
+            panelSide.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, wrap).apply {
+                topMargin = Ui.dp(this@MainActivity, 20)
+            }
+        }
+        if (baseCodeHeight == 0) { baseCodeHeight = codeDisplay.layoutParams.height; baseCodeSize = codeDisplay.textSize }
+        if (rowDp >= 64) {
+            codeDisplay.layoutParams = codeDisplay.layoutParams.apply { height = Ui.dp(this@MainActivity, 80) }
+            codeDisplay.textSize = 44f
+        } else {
+            codeDisplay.layoutParams = codeDisplay.layoutParams.apply { height = baseCodeHeight }
+            codeDisplay.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, baseCodeSize)
+        }
+        // El teclado se arma de nuevo con la altura de fila nueva; si tenía el foco, lo recupera la misma tecla.
+        val focusedKey = (currentFocus?.parent?.parent === keypad).let { inKeypad ->
+            if (inKeypad) (currentFocus as? Button)?.let { it.contentDescription?.toString() ?: it.text.toString() } else null
+        }
+        keypad.removeAllViews()
+        buildKeypad(rowDp)
+        if (focusedKey != null) keyViews[focusedKey]?.requestFocus()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -307,6 +353,7 @@ class MainActivity : Activity() {
                 }
                 Ui.zoomOnFocus(b, scale = 1.08f)
                 row.addView(b)
+                keyViews[b.contentDescription?.toString() ?: b.text.toString()] = b
                 if (k == "1") firstKey = b
             }
         }
@@ -470,6 +517,10 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ recientes
 
     private fun renderRecents() {
+        // Al volver de una descarga la lista se arma de nuevo: el foco del control queda en el mismo elemento.
+        val focused = currentFocus?.takeIf { it.parent === recentList }
+        val focusedInput = focused?.tag as? String
+        val focusedIndex = focused?.let { recentList.indexOfChild(it) } ?: -1
         recentList.removeAllViews()
         val items = Store.history(this).take(6)
         recentEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
@@ -485,7 +536,13 @@ class MainActivity : Activity() {
             v.findViewById<TextView>(R.id.badge).text = Ui.ago(e.time)
             v.setOnClickListener { DownloadActivity.start(this, e.input) }
             v.setOnLongClickListener { recentMenu(e); true }
+            v.tag = e.input
             recentList.addView(v)
+        }
+        if (focusedIndex >= 0) {
+            val again = (0 until recentList.childCount).map { recentList.getChildAt(it) }.firstOrNull { it.tag == focusedInput }
+                ?: recentList.getChildAt(minOf(focusedIndex, recentList.childCount - 1))
+            (again ?: firstKey)?.requestFocus()
         }
     }
 
