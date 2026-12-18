@@ -12,6 +12,11 @@ object Resolver {
 
     fun isCode(s: String) = s.trim().matches(Regex("\\d{1,12}"))
 
+    /** "go.aftvnews.com/12345" o "aftv.news/12345" → "12345"; null si no es un enlace del acortador. */
+    fun codeFromUrl(s: String): String? =
+        Regex("^(?:https?://)?(?:[\\w-]+\\.)*(?:aftvnews\\.com|aftv\\.news)/(\\d{1,12})/?(?:[?#].*)?$", RegexOption.IGNORE_CASE)
+            .find(s.trim())?.groupValues?.get(1)
+
     /** Normaliza una URL escrita a mano ("ejemplo.com/x" → "http://ejemplo.com/x"). */
     fun normalizeUrl(input: String): String? {
         val s = input.trim()
@@ -27,13 +32,32 @@ object Resolver {
         }
     }
 
+    /**
+     * Direcciones del acortador de AFTVnews, en orden. La actual es go.aftvnews.com (HTTPS);
+     * aftv.news queda de respaldo porque dejó de responder en algunas redes.
+     */
+    private val CODE_HOSTS = listOf("https://go.aftvnews.com/", "http://aftv.news/")
+
     /** Resuelve un código de AFTVnews leyendo la página intermedia de redirección. */
     fun resolveCode(code: String): String {
-        val (html, finalUrl) = try {
-            Net.getText("http://aftv.news/${code.trim()}")
-        } catch (e: Net.HttpError) {
-            if (e.code == 404) throw NotFound("El código ${code.trim()} no existe") else throw e
+        var last: Exception? = null
+        for (base in CODE_HOSTS) {
+            try {
+                return resolveCodeAt(base, code.trim())
+            } catch (e: NotFound) {
+                throw e
+            } catch (e: Net.HttpError) {
+                if (e.code == 404) throw NotFound("El código ${code.trim()} no existe")
+                last = e
+            } catch (e: IOException) {
+                last = e // sin conexión con este host: probamos el siguiente
+            }
         }
+        throw last ?: IOException("No se pudo buscar el código")
+    }
+
+    private fun resolveCodeAt(base: String, code: String): String {
+        val (html, finalUrl) = Net.getText(base + code)
         val host = try { URL(finalUrl).host.lowercase() } catch (_: Exception) { "" }
         // Si el acortador ya nos llevó fuera de AFTVnews, ese es el destino.
         if (host.isNotEmpty() && !host.endsWith("aftv.news") && !host.endsWith("aftvnews.com")) return finalUrl

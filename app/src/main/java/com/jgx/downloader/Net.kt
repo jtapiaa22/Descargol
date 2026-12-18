@@ -119,7 +119,15 @@ object Net {
             val guess = extFor(res.type)
             if (guess != null) n = (if (ext.isEmpty()) n else n.substringBeforeLast('.')) + "." + guess
         }
-        return n.take(120)
+        return shorten(n, 120)
+    }
+
+    /** Recorta nombres muy largos sin perder la extensión (si no, un .apk dejaría de reconocerse como app). */
+    fun shorten(n: String, max: Int): String {
+        if (n.length <= max) return n
+        val ext = n.substringAfterLast('.', "")
+        if (ext.isEmpty() || ext.length > 10 || ext.length >= n.length - 1) return n.take(max)
+        return n.substring(0, max - ext.length - 1).trimEnd('.', ' ', '_', '-') + "." + ext
     }
 
     private fun extFor(type: String): String? = when {

@@ -22,7 +22,9 @@ class Fetcher(
     private val connections: Int = 4,
     private val cancelled: () -> Boolean,
     /** Bytes bajados y número de reintento en curso (0 = todo bien). Se llama unas 4 veces por segundo. */
-    private val progress: (done: Long, retry: Int) -> Unit
+    private val progress: (done: Long, retry: Int) -> Unit,
+    /** Identifica la descarga (el código o el enlace que escribió el usuario) para poder continuarla otro día. */
+    private val key: String = sourceUrl
 ) {
     class Cancelled : IOException()
 
@@ -39,36 +41,69 @@ class Fetcher(
         const val MIN_STEAL = 256L * 1024
         const val MAX_RETRIES = 4
         val CONTENT_RANGE = Regex("bytes\\s+(\\d+)-\\d*/(\\d+|\\*)", RegexOption.IGNORE_CASE)
+        const val SAVE_EVERY_MS = 3000L
+        const val STATE_HEADER = "descargol-resume 1"
     }
 
     private val total = first.length
+    private val stateFile = Resume.stateFile(part)
     /** Si el archivo cambió en el servidor, con If-Range responde el archivo entero en vez de un tramo que no encaja. */
     private val validator: String? =
         first.conn.getHeaderField("ETag")?.takeIf { it.startsWith("\"") } ?: first.conn.getHeaderField("Last-Modified")
 
-    /** Devuelve los bytes bajados. Si falla o se cancela, borra [part] y lanza la excepción. */
+    /**
+     * Devuelve los bytes bajados. Si se cancela, borra [part] y lanza la excepción. Si falla por otra causa,
+     * deja [part] y un archivo de estado para que una próxima descarga de la misma [key] siga desde ahí
+     * (ver [Resume.find]); si no se puede continuar, lo borra.
+     */
     fun fetch(): Long {
-        var ok = false
+        var keep = false
         try {
-            var res = first
             var parallel = connections > 1 && total >= PARALLEL_FROM &&
                 first.conn.getHeaderField("Accept-Ranges")?.trim()?.lowercase() != "none"
+            var pending = loadPending()
+            var res: Net.Res? = first
+            if (pending == null) { part.delete(); stateFile.delete() } else { first.close(); res = null } // la principal pide su tramo
             var restarts = 0
             while (true) {
-                part.delete()
-                val pass = Pass(res, parallel)
-                if (pass.run()) {
-                    ok = true
+                val pass = Pass(res, parallel, pending)
+                val finished = try {
+                    pass.run()
+                } catch (e: Cancelled) {
+                    throw e
+                } catch (e: Exception) {
+                    keep = pass.saved
+                    throw e
+                }
+                if (finished) {
+                    stateFile.delete()
+                    keep = true
                     return pass.done
                 }
                 // No se pudo continuar desde donde quedó: de nuevo desde cero y con una sola conexión.
+                part.delete()
+                stateFile.delete()
+                pending = null
                 if (++restarts > MAX_RETRIES) throw IOException("La conexión se corta y el servidor no permite continuar la descarga")
                 parallel = false
                 res = reopen()
             }
         } finally {
-            if (!ok) part.delete()
+            if (!keep) {
+                part.delete()
+                stateFile.delete()
+            }
         }
+    }
+
+    /** Tramos que faltan según el estado guardado, o null si no hay nada válido para continuar. */
+    private fun loadPending(): List<Seg>? {
+        val st = Resume.read(stateFile) ?: return null
+        // Sin ETag/Last-Modified no hay cómo saber si el archivo del servidor sigue siendo el mismo: de cero.
+        val ok = total > 0 && st.key == key && st.total == total && part.exists() &&
+            validator != null && st.validator == validator
+        if (!ok) return null
+        return st.pending.map { Seg(it.first, it.last + 1) }.ifEmpty { null }
     }
 
     private fun reopen(): Net.Res {
@@ -104,7 +139,7 @@ class Fetcher(
     }
 
     /** Un intento de bajar el archivo entero. */
-    private inner class Pass(private val initial: Net.Res, private val parallel: Boolean) {
+    private inner class Pass(private val initial: Net.Res?, private val parallel: Boolean, resume: List<Seg>?) {
         private val lock = Object()
         private val segs = ArrayList<Seg>()
         private val open = HashSet<Net.Res>()
@@ -118,15 +153,36 @@ class Fetcher(
         private var retry = 0
         var done = 0L
             private set
+        /** Se guardó al menos una vez el estado: lo bajado se puede aprovechar en otro intento. */
+        var saved = false
+            private set
+        private val resumed = resume
+
+        /** Anota en disco qué tramos faltan. Primero toma la foto, después fuerza la escritura y recién ahí la guarda. */
+        fun save() {
+            if (total <= 0) return
+            val left = synchronized(lock) { segs.filter { it.left > 0 }.map { it.pos..(it.end - 1) } }
+            try {
+                RandomAccessFile(part, "rw").use { it.fd.sync() }
+                Resume.write(stateFile, State(key, total, validator, left))
+                saved = true
+            } catch (_: Exception) {
+            }
+        }
 
         /** true si terminó; false si hay que empezar de cero. */
         fun run(): Boolean {
             val n = if (parallel) connections else 1
-            if (total <= 0) segs.add(Seg(0, Long.MAX_VALUE))
+            if (resumed != null) {
+                segs.addAll(resumed)
+                done = total - resumed.sumOf { it.left }
+            } else if (total <= 0) segs.add(Seg(0, Long.MAX_VALUE))
             else for (i in 0 until n) segs.add(Seg(total * i / n, total * (i + 1) / n))
             segs[0].busy = true
-            open.add(initial)
+            initial?.let { open.add(it) }
             val threads = ArrayList<Thread>()
+            var lastSave = System.nanoTime()
+            var failed = false
             try {
                 threads.add(spawn { reader(segs[0]) })
                 // Las ayudantes se suman de a una: la siguiente arranca cuando el servidor aceptó a la anterior.
@@ -151,9 +207,18 @@ class Fetcher(
                     }
                     if (more) threads.add(spawn { reader(null) })
                     progress(d, r)
+                    if (System.nanoTime() - lastSave > SAVE_EVERY_MS * 1_000_000) {
+                        save()
+                        lastSave = System.nanoTime()
+                    }
                 }
             } catch (e: InterruptedException) {
                 throw Cancelled()
+            } catch (e: Cancelled) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+                throw e
             } finally {
                 val ended = synchronized(lock) {
                     stop = true
@@ -162,6 +227,7 @@ class Fetcher(
                 }
                 ended.forEach { it.close() } // corta las lecturas que estén esperando datos
                 if (!finished) threads.forEach { try { it.join(500) } catch (_: InterruptedException) {} }
+                if (failed) save() // lo ya bajado sirve para el próximo intento
             }
         }
 
@@ -365,6 +431,57 @@ class Fetcher(
                 (total <= 0 || size == null || size == total)) return r
             r.close()
             throw Refused()
+        }
+    }
+
+    /** Estado guardado junto al .part para continuar una descarga cortada. [pending]: tramos que faltan. */
+    class State(val key: String, val total: Long, val validator: String?, val pending: List<LongRange>)
+
+    /** Descarga que se puede continuar: el .part y cuánto ya tiene. */
+    class Resumable(val part: File, val done: Long, val total: Long)
+
+    object Resume {
+        fun stateFile(part: File) = File(part.path + ".info")
+
+        /** Busca en [dir] una descarga cortada de [key] con el mismo tamaño total. */
+        fun find(dir: File, key: String, total: Long): Resumable? {
+            if (total <= 0) return null
+            for (f in dir.listFiles() ?: return null) {
+                if (!f.name.endsWith(".part.info")) continue
+                val st = read(f) ?: continue
+                val part = File(f.path.removeSuffix(".info"))
+                if (st.key == key && st.total == total && st.validator != null && part.exists()) {
+                    return Resumable(part, total - st.pending.sumOf { it.last - it.first + 1 }, total)
+                }
+            }
+            return null
+        }
+
+        fun read(f: File): State? = try {
+            val lines = f.readLines(Charsets.UTF_8)
+            if (lines.size < 5 || lines[0] != STATE_HEADER) null
+            else {
+                val total = lines[2].toLong()
+                val ranges = lines[4].split(' ').filter { it.isNotBlank() }.map {
+                    val (a, b) = it.split('-').map(String::toLong)
+                    require(a in 0..b && b < total)
+                    a..b
+                }
+                State(lines[1], total, lines[3].ifEmpty { null }, ranges)
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        fun write(f: File, st: State) {
+            val oneLine = { s: String -> s.replace('\n', ' ').replace('\r', ' ') }
+            val text = listOf(
+                STATE_HEADER, oneLine(st.key), st.total.toString(), oneLine(st.validator ?: ""),
+                st.pending.joinToString(" ") { "${it.first}-${it.last}" }
+            ).joinToString("\n")
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(text, Charsets.UTF_8)
+            if (!tmp.renameTo(f)) { f.delete(); if (!tmp.renameTo(f)) throw IOException("No se pudo guardar el estado") }
         }
     }
 }

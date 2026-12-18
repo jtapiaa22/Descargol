@@ -14,9 +14,9 @@ App Android nativa en Kotlin. No usa AndroidX ni otras librerías: solo el frame
 | `DownloadActivity` | Resuelve el enlace, descarga con progreso y reintentos, y ofrece instalar. |
 | `BrowserActivity` | Navegador (WebView) que detecta enlaces de descarga y bloquea publicidad básica. |
 | `FilesActivity` | "Mis archivos": instalar, abrir o borrar descargas. |
-| `Resolver` | Convierte un código de aftv.news al enlace real y reescribe enlaces de Drive, Dropbox, GitHub y OneDrive. |
+| `Resolver` | Convierte un código de AFTVnews (go.aftvnews.com, con aftv.news de respaldo) al enlace real y reescribe enlaces de Drive, Dropbox, GitHub y OneDrive. |
 | `Net` | HTTP sobre `HttpURLConnection` con redirecciones manuales. |
-| `Fetcher` | Baja el archivo con hasta 4 conexiones a la vez, con reintentos y reanudación. No depende de Android. |
+| `Fetcher` | Baja el archivo con hasta 4 conexiones a la vez, con reintentos y reanudación. Si falla, deja `<archivo>.part` y `<archivo>.part.info` (tramos que faltan) para continuar después. No depende de Android. |
 | `Installer` | Instala con `PackageInstaller`. Si falla, usa el intent clásico mediante `ApkProvider`. |
 | `Updater` | Busca la última Release de este repo. |
 | `branding/` | `draw_icon.py` dibuja el ícono y `make_assets.py` genera los íconos y el banner de TV. |

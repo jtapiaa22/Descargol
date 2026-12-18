@@ -17,6 +17,9 @@ import android.widget.TextView
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
@@ -70,6 +73,8 @@ class DownloadActivity : Activity() {
     /** Antes de bajar se muestra qué es y de dónde viene; los enlaces del navegador o del actualizador ya vienen confirmados. */
     private var confirmed = false
     private var resumeUrl: String? = null
+    /** Quedó una parte bajada que "Reintentar" puede continuar. */
+    private var canContinue = false
     private val installListener: (Boolean, String) -> Unit = { ok, msg -> onInstallResult(ok, msg) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -198,48 +203,60 @@ class DownloadActivity : Activity() {
                     val host = siteOf(res.url)
                     val fileUrl = url
                     res.close() // no dejamos la conexión colgada mientras el usuario decide
-                    ui { showPreview(name, total, host, fileUrl) }
+                    val prev = Fetcher.Resume.find(Store.dir(this), downloadKey(fileUrl), total)
+                    ui { showPreview(name, total, host, fileUrl, prev) }
                     return
                 }
                 download(res, url)
                 return
             }
         } catch (e: Exception) {
-            if (!cancelled) ui { showError(describe(e)) }
+            if (!cancelled) {
+                val msg = describe(e) + if (canContinue) "\nTocá Reintentar para seguir desde donde quedó." else ""
+                ui { showError(msg) }
+            }
         } finally {
             running = false
             ui { releaseLocks() }
         }
     }
 
+    /** Identifica la descarga para poder continuarla: lo que escribió el usuario o, si no, el enlace. */
+    private fun downloadKey(sourceUrl: String) = input ?: directUrl ?: sourceUrl
+
     private fun download(first: Net.Res, sourceUrl: String) {
+        canContinue = false
         val total = first.length
         val name = Net.fileName(first, intent.getStringExtra(EXTRA_CD))
         val dir = Store.dir(this)
-        if (total > 0 && dir.usableSpace < total + 8L * 1024 * 1024) {
+        val key = downloadKey(sourceUrl)
+        val prev = Fetcher.Resume.find(dir, key, total)
+        val needed = if (prev != null) total - prev.done else total
+        if (total > 0 && dir.usableSpace < needed + 8L * 1024 * 1024) {
             first.close()
-            throw IOException("No hay espacio suficiente: se necesitan ${Ui.size(total)} y quedan ${Ui.size(dir.usableSpace)}")
+            throw IOException("No hay espacio suficiente: se necesitan ${Ui.size(needed)} y quedan ${Ui.size(dir.usableSpace)}")
         }
-        val target = unique(dir, name)
-        val part = File(dir, target.name + ".part")
+        val part = prev?.part ?: File(dir, unique(dir, name).name + ".part")
+        var target = File(dir, part.name.removeSuffix(".part"))
 
         ui {
             stopDots()
             title.text = target.name
-            status.text = "Descargando…"
+            status.text = if (prev != null) "Continuando la descarga…" else "Descargando…"
             progress.isIndeterminate = total <= 0
             progress.progress = 0
         }
 
         val start = SystemClock.elapsedRealtime()
         var speedMark = start
-        var speedBytes = 0L
+        var speedBytes = -1L
         var speed = 0.0
         var lastRetry = 0
 
-        val done = Fetcher(first, sourceUrl, headers, part, cancelled = { cancelled }) { d, retry ->
+        val fetcher = Fetcher(first, sourceUrl, headers, part, cancelled = { cancelled }, key = key, progress = { d, retry ->
             val now = SystemClock.elapsedRealtime()
-            if (d < speedBytes) { speedMark = now; speedBytes = d; speed = 0.0 } // empezó de cero
+            // Primera llamada (puede venir con lo bajado antes) o empezó de cero: se mide desde acá.
+            if (speedBytes < 0 || d < speedBytes) { speedMark = now; speedBytes = d; speed = 0.0 }
             if (now - speedMark >= 1000) {
                 val inst = (d - speedBytes) * 1000.0 / (now - speedMark)
                 speed = if (speed == 0.0) inst else speed * 0.6 + inst * 0.4
@@ -252,9 +269,24 @@ class DownloadActivity : Activity() {
                 if (changed) status.text = if (retry > 0) "Conexión interrumpida, reintentando ($retry/4)…" else "Descargando…"
                 showProgress(d, total, s)
             }
-        }.fetch()
+        })
+        val done = try {
+            fetcher.fetch()
+        } catch (e: Exception) {
+            canContinue = Fetcher.Resume.stateFile(part).exists()
+            throw e
+        }
         if (total > 0 && done < total) throw IOException("La descarga quedó incompleta")
-        if (!part.renameTo(target)) throw IOException("No se pudo guardar el archivo")
+        // Si ya estaba el mismo archivo bajado antes, no guardamos otra copia "(1)".
+        val same = File(dir, name).takeIf { it != target && Store.sameContent(it, part) }
+        if (same != null) {
+            part.delete()
+            same.setLastModified(System.currentTimeMillis())
+            target = same
+        } else {
+            if (target.exists()) target = unique(dir, target.name)
+            if (!part.renameTo(target)) throw IOException("No se pudo guardar el archivo")
+        }
 
         if (!intent.getBooleanExtra(EXTRA_NO_HISTORY, false)) Store.remember(this, input ?: directUrl ?: sourceUrl, target.name)
         val info = if (target.name.endsWith(".apk", true)) Store.apkInfo(this, target) else null
@@ -296,7 +328,7 @@ class DownloadActivity : Activity() {
     }
 
     /** Vista previa: nombre, sitio y tamaño, con Descargar / Cancelar. */
-    private fun showPreview(name: String, total: Long, host: String, fileUrl: String) {
+    private fun showPreview(name: String, total: Long, host: String, fileUrl: String, prev: Fetcher.Resumable?) {
         if (isFinishing) return
         stopDots()
         progress.isIndeterminate = false
@@ -315,8 +347,8 @@ class DownloadActivity : Activity() {
             ext == "apk" -> "$size  ·  App para Android (APK)"
             ext.isNotEmpty() && ext != name.lowercase() -> "$size  ·  Archivo .$ext (no es una app)"
             else -> size
-        }
-        setButtons(Triple("Descargar", {
+        } + if (prev != null && total > 0) "\nYa tenías bajado el ${prev.done * 100 / total}%: sigue desde ahí." else ""
+        setButtons(Triple(if (prev != null) "Continuar" else "Descargar", {
             confirmed = true
             resumeUrl = fileUrl
             startWork()
@@ -490,23 +522,40 @@ class DownloadActivity : Activity() {
 
     private fun unique(dir: File, name: String): File {
         var f = File(dir, name)
-        if (!f.exists()) return f
+        if (!f.exists() && !File(dir, f.name + ".part").exists()) return f
         val base = name.substringBeforeLast('.')
         val ext = name.substringAfterLast('.', "").let { if (it.isEmpty() || it == name) "" else ".$it" }
         var i = 1
-        while (f.exists()) f = File(dir, "$base ($i)$ext").also { i++ }
+        // Tampoco un nombre que usa una descarga a medias (su .part).
+        while (f.exists() || File(dir, f.name + ".part").exists()) f = File(dir, "$base ($i)$ext").also { i++ }
         return f
     }
 
-    private fun describe(e: Exception): String = when (e) {
-        is Resolver.NotFound -> e.message ?: "Código inexistente"
-        is Net.HttpError -> e.message ?: "Error del servidor"
-        is UnknownHostException -> "Sin conexión a internet o el sitio no existe"
-        is SocketTimeoutException -> "El servidor tardó demasiado en responder"
-        is SSLException -> "Error de seguridad al conectar (revisá la fecha y hora del equipo)"
-        is InterruptedIOException -> "Descarga interrumpida"
-        else -> e.message ?: "Error inesperado (${e.javaClass.simpleName})"
+    private fun describe(e: Exception): String {
+        // El error real puede venir envuelto (por ejemplo, disco lleno al escribir).
+        var c: Throwable? = e
+        while (c != null) {
+            val m = c.message ?: ""
+            if (m.contains("ENOSPC") || m.contains("No space left", true)) return "No hay más espacio en el equipo. Liberá espacio en Mis archivos y reintentá."
+            c = c.cause.takeIf { it !== c }
+        }
+        return when (e) {
+            is Resolver.NotFound -> e.message ?: "Código inexistente"
+            is Net.HttpError -> e.message ?: "Error del servidor"
+            is UnknownHostException -> "Sin conexión a internet o el sitio no existe"
+            is SocketTimeoutException -> "El servidor tardó demasiado en responder"
+            is SSLException -> "Error de seguridad al conectar (revisá la fecha y hora del equipo)"
+            is ConnectException, is NoRouteToHostException -> "No se pudo conectar con el servidor. Revisá la conexión a internet."
+            is SocketException -> "Se cortó la conexión con el servidor"
+            is InterruptedIOException -> "Descarga interrumpida"
+            is IOException -> e.message?.takeIf { looksSpanish(it) } ?: "Falló la conexión con el servidor"
+            else -> "Error inesperado (${e.javaClass.simpleName})"
+        }
     }
+
+    /** Los mensajes propios están en castellano; los del sistema vienen en inglés técnico y no se muestran. */
+    private fun looksSpanish(m: String) =
+        Regex("[áéíóúñ¿]|\\b(el|la|los|las|no|se|de|del|que|demasiadas)\\b", RegexOption.IGNORE_CASE).containsMatchIn(m)
 
     private fun acquireLocks() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

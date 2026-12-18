@@ -42,6 +42,11 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        // Descargas a medias abandonadas y APKs viejos de Descargol: se borran aparte, sin frenar el inicio.
+        if (savedInstanceState == null) {
+            val app = applicationContext
+            Thread { try { Store.cleanup(app) } catch (_: Exception) {} }.apply { priority = Thread.MIN_PRIORITY }.start()
+        }
         codeDisplay = findViewById(R.id.codeDisplay)
         urlBox = findViewById(R.id.urlBox)
         urlInput = findViewById(R.id.urlInput)
@@ -366,8 +371,8 @@ class MainActivity : Activity() {
 
     /** Devuelve un código (solo números) o una URL a partir del texto copiado; null si no hay nada útil. */
     private fun parseClipboard(text: String): String? {
-        // aftv.news/12345 → código
-        Regex("aftv\\.news/(\\d{1,12})\\b", RegexOption.IGNORE_CASE).find(text)?.let { return it.groupValues[1] }
+        // go.aftvnews.com/12345 o aftv.news/12345 → código
+        Regex("(?:aftvnews\\.com|aftv\\.news)/(\\d{1,12})\\b", RegexOption.IGNORE_CASE).find(text)?.let { return it.groupValues[1] }
         // "12 345" o "12345" → código
         val compact = text.replace(Regex("\\s"), "")
         if (compact.matches(Regex("\\d{1,12}"))) return compact
@@ -398,6 +403,8 @@ class MainActivity : Activity() {
             val text = urlInput.text.toString().trim()
             if (text.isEmpty()) { Ui.toast(this, "Escribí una dirección"); return }
             if (Resolver.isCode(text)) { DownloadActivity.start(this, text); return }
+            // Enlace del acortador de AFTVnews: se trata como código (así queda en Recientes como "Código …").
+            Resolver.codeFromUrl(text)?.let { DownloadActivity.start(this, it); return }
             if (Resolver.normalizeUrl(text) == null) { Ui.toast(this, "La dirección no es válida"); return }
             (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
                 .hideSoftInputFromWindow(urlInput.windowToken, 0)
