@@ -9,9 +9,11 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import java.io.File
@@ -69,6 +71,8 @@ class DownloadActivity : Activity() {
     private var result: File? = null
     private var apk: Store.ApkInfo? = null
     private var autoInstallDone = false
+    /** Se acaba de instalar desde esta pantalla: se sugiere borrar el APK. */
+    private var justInstalled = false
     private val headers = HashMap<String, String>()
     /** Antes de bajar se muestra qué es y de dónde viene; los enlaces del navegador o del actualizador ya vienen confirmados. */
     private var confirmed = false
@@ -390,7 +394,13 @@ class DownloadActivity : Activity() {
                         Triple("Eliminar", { deleteResult() }, null),
                         Triple("Mis archivos", { openFiles() }, null))
                 }
-                Store.Change.Kind.SAME -> {
+                Store.Change.Kind.SAME -> if (justInstalled) {
+                    // En TV Box el espacio es poco: una vez instalada, el APK ya no hace falta.
+                    status.text = "Instalada ✓  (${ch.toText})\nEl APK ya no hace falta: borralo para liberar ${Ui.size(f.length())}."
+                    setButtons(Triple("Abrir app", { Ui.launchApp(this, info.pkg) }, null),
+                        Triple("Borrar APK", { deleteResult(ask = false) }, null),
+                        Triple("Mis archivos", { openFiles() }, null))
+                } else {
                     status.text = "Instalada ✓  Ya tenés esta versión (${ch.toText})"
                     setButtons(Triple("Abrir app", { Ui.launchApp(this, info.pkg) }, null),
                         Triple("Borrar APK", { deleteResult() }, null),
@@ -424,6 +434,7 @@ class DownloadActivity : Activity() {
 
     private fun onInstallResult(ok: Boolean, msg: String) {
         if (isFinishing || result == null) return
+        if (ok) justInstalled = true
         showDone()
         if (!ok) {
             status.setTextColor(getColor(R.color.error))
@@ -489,6 +500,9 @@ class DownloadActivity : Activity() {
 
     private fun setButtons(vararg b: Triple<String, () -> Unit, Int?>) {
         val views = arrayOf(btn1, btn2, btn3)
+        // Con dos o tres botones se reparten el ancho en partes iguales: si cada uno toma el ancho de su texto,
+        // en pantallas angostas o con letra grande el último se queda sin lugar.
+        val share = b.size >= 2
         for ((i, v) in views.withIndex()) {
             val spec = b.getOrNull(i)
             if (spec == null) {
@@ -497,12 +511,33 @@ class DownloadActivity : Activity() {
                 v.visibility = View.VISIBLE
                 v.text = spec.first
                 v.setOnClickListener { spec.second() }
+                (v.layoutParams as LinearLayout.LayoutParams).apply {
+                    width = if (share) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
+                    weight = if (share) 1f else 0f
+                }
+                val pad = Ui.dp(this, if (share) 6 else 20)
+                v.setPadding(pad, v.paddingTop, pad, v.paddingBottom)
+                v.maxLines = 1 // (no isSingleLine: con eso el autoajuste de tamaño no funciona)
+                v.ellipsize = android.text.TextUtils.TruncateAt.END
+                // Si con letra grande no entra, se achica (hasta 11sp) en vez de cortar la palabra.
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    if (share) v.setAutoSizeTextTypeUniformWithConfiguration(11, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                    else { v.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE); v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f) }
+                }
+                v.requestLayout()
             }
         }
     }
 
-    private fun deleteResult() {
+    private fun deleteResult(ask: Boolean = true) {
         val f = result ?: return
+        if (!ask) {
+            val size = Ui.size(f.length())
+            f.delete()
+            Ui.toast(this, "APK borrado: se liberaron $size")
+            finish()
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("¿Eliminar ${f.name}?")
             .setPositiveButton("Eliminar") { _, _ ->

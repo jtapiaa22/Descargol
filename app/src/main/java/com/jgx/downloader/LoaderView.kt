@@ -40,11 +40,24 @@ class LoaderView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = 
     private val clip = Path()
     private var t = 0f
 
+    /**
+     * Se redibuja como mucho 30 veces por segundo (20 en equipos con poca memoria): se ve igual de fluido y
+     * deja más procesador libre para la descarga en TV Box lentos. La pelota avanza según el tiempo, no por cuadro.
+     */
+    private val frameMs = if ((ctx.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true) 50L else 33L
+    private var lastFrame = 0L
+
     private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 950
         repeatCount = ValueAnimator.INFINITE
         interpolator = LinearInterpolator()
-        addUpdateListener { t = it.animatedValue as Float; invalidate() }
+        addUpdateListener {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastFrame < frameMs) return@addUpdateListener
+            lastFrame = now
+            t = it.animatedValue as Float
+            invalidate()
+        }
     }
 
     override fun onAttachedToWindow() {

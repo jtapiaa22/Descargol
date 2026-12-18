@@ -68,8 +68,14 @@ out.sort(function(x,y){return y.s-x.s});return JSON.stringify(out.slice(0,25));}
     private var found: List<Link> = emptyList()
     private lateinit var host: FrameLayout
     private lateinit var btnScan: Button
-    /** Puntero tipo mouse para manejar la página con las flechas del control (solo en TV). */
+    /**
+     * Puntero tipo mouse para manejar la página con las flechas del control. En TV arranca activo; en el resto
+     * se activa la primera vez que se usan las flechas (muchos TV Box dicen tener pantalla táctil y no la tienen)
+     * y se esconde si se toca la pantalla con el dedo.
+     */
     private var cursor: CursorView? = null
+    private var cursorOn = false
+    private var isTv = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,16 +132,15 @@ out.sort(function(x,y){return y.s-x.s});return JSON.stringify(out.slice(0,25));}
             }
         }
 
-        val isTv = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        isTv = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
             android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
             !packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
-        if (isTv) {
-            val c = CursorView(this)
-            cursor = c
-            host.addView(c, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            c.visibility = View.INVISIBLE
-            w.setOnFocusChangeListener { _, has -> c.visibility = if (has) View.VISIBLE else View.INVISIBLE }
-        }
+        val c = CursorView(this)
+        cursor = c
+        cursorOn = isTv
+        host.addView(c, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        c.visibility = View.INVISIBLE
+        w.setOnFocusChangeListener { _, has -> c.visibility = if (has && cursorOn) View.VISIBLE else View.INVISIBLE }
 
         val start = intent.getStringExtra(EXTRA_URL)
         if (intent.getBooleanExtra(EXTRA_HINT, false)) {
@@ -180,7 +185,14 @@ out.sort(function(x,y){return y.s-x.s});return JSON.stringify(out.slice(0,25));}
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val c = cursor
         val w = web
-        if (c != null && w != null && w.hasFocus()) {
+        if (c != null && w != null && w.hasFocus() && !cursorOn && isArrow(e.keyCode) && e.action == KeyEvent.ACTION_DOWN) {
+            // Se está usando un control remoto: aparece el cursor (esta primera pulsación solo lo muestra).
+            cursorOn = true
+            c.visibility = View.VISIBLE
+            Ui.toast(this, "Mové el cursor con las flechas y apretá OK para tocar")
+            return true
+        }
+        if (c != null && w != null && w.hasFocus() && cursorOn) {
             val d = resources.displayMetrics.density
             // acelera mientras se mantiene apretada la flecha
             val step = (9f + minOf(e.repeatCount, 14) * 4f) * d
@@ -203,6 +215,19 @@ out.sort(function(x,y){return y.s-x.s});return JSON.stringify(out.slice(0,25));}
             }
         }
         return super.dispatchKeyEvent(e)
+    }
+
+    private fun isArrow(k: Int) = k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT ||
+        k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN
+
+    /** Un toque real con el dedo (los clics del cursor no pasan por acá): en equipos con pantalla, se esconde el cursor. */
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (cursorOn && !isTv && ev.actionMasked == android.view.MotionEvent.ACTION_DOWN &&
+            ev.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) {
+            cursorOn = false
+            cursor?.visibility = View.INVISIBLE
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     private fun moveCursor(dx: Float, dy: Float) {

@@ -16,10 +16,17 @@ import java.io.File
 /** Lista de archivos descargados: instalar, abrir o borrar. */
 class FilesActivity : Activity() {
 
+    private companion object {
+        /** Menos de esto libre: se avisa en rojo. */
+        const val LOW_SPACE = 500L * 1024 * 1024
+    }
+
     private lateinit var list: LinearLayout
     private lateinit var info: TextView
     private lateinit var empty: View
     private lateinit var btnClear: Button
+    private lateinit var freeBox: View
+    private lateinit var freeText: TextView
     /** Sube en cada render: así una lectura de APKs vieja no pisa la lista nueva. */
     private var generation = 0
 
@@ -34,7 +41,11 @@ class FilesActivity : Activity() {
         val back = findViewById<ImageButton>(R.id.btnBack)
         back.setOnClickListener { finish() }
         btnClear.setOnClickListener { clearAll() }
-        Ui.zoomOnFocus(back, btnClear)
+        freeBox = findViewById(R.id.freeBox)
+        freeText = findViewById(R.id.freeText)
+        val btnFree = findViewById<Button>(R.id.btnFree)
+        btnFree.setOnClickListener { confirmFree() }
+        Ui.zoomOnFocus(back, btnClear, btnFree)
     }
 
     override fun onResume() {
@@ -129,13 +140,59 @@ class FilesActivity : Activity() {
         }
     }
 
+    /** APKs que ya no hacen falta: la app está instalada en esa versión o en una más nueva. */
+    private fun installedApks(files: List<File>): List<File> = files.filter { f ->
+        if (!f.name.endsWith(".apk", true) || f == Installer.current) return@filter false
+        val info = Store.cachedApkInfo(f).second ?: return@filter false
+        Store.change(this, info).kind.let { it == Store.Change.Kind.SAME || it == Store.Change.Kind.DOWNGRADE }
+    }
+
+    private var freeable: List<File> = emptyList()
+
+    private fun updateFree(files: List<File>) {
+        freeable = installedApks(files)
+        if (freeable.isEmpty()) {
+            if (freeBox.hasFocus()) list.getChildAt(0)?.requestFocus()
+            freeBox.visibility = View.GONE
+            return
+        }
+        val n = freeable.size
+        freeText.text = (if (n == 1) "1 APK es de una app que ya tenés instalada" else "$n APK son de apps que ya tenés instaladas") +
+            ": ocupan ${Ui.size(freeable.sumOf { it.length() })}."
+        freeBox.visibility = View.VISIBLE
+    }
+
+    private fun confirmFree() {
+        val files = freeable
+        if (files.isEmpty()) return
+        val size = Ui.size(files.sumOf { it.length() })
+        val names = files.joinToString("\n") { f ->
+            val info = Store.cachedApkInfo(f).second ?: return@joinToString "• ${f.name}"
+            val ch = Store.change(this, info)
+            "• ${info.label} ${ch.toText}" + if (ch.kind == Store.Change.Kind.DOWNGRADE) " (más vieja que la tuya, ${ch.fromText})" else ""
+        }
+        AlertDialog.Builder(this)
+            .setTitle("¿Borrar ${files.size} APK ($size)?")
+            .setMessage("Son de apps que ya están instaladas en esta versión o en una más nueva. Las apps no se " +
+                "desinstalan: solo se borran los archivos.\n\n$names")
+            .setPositiveButton("Borrar") { _, _ ->
+                files.forEach { it.delete() }
+                Ui.toast(this, "Se liberaron $size")
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     private fun render() {
         val focusedName = (currentFocus?.tag as? File)?.name
         list.removeAllViews()
         val files = Store.files(this)
         val total = files.sumOf { it.length() }
+        val free = Store.dir(this).usableSpace
         info.text = "${files.size} archivo${if (files.size == 1) "" else "s"} · ${Ui.size(total)} · " +
-            "libre ${Ui.size(Store.dir(this).usableSpace)}"
+            "libre ${Ui.size(free)}" + if (free < LOW_SPACE) "  ·  queda poco espacio" else ""
+        info.setTextColor(getColor(if (free < LOW_SPACE) R.color.error else R.color.text_dim))
         empty.visibility = if (files.isEmpty()) View.VISIBLE else View.GONE
         findViewById<View>(R.id.hint).visibility = if (files.isEmpty()) View.GONE else View.VISIBLE
         btnClear.isEnabled = files.isNotEmpty()
@@ -157,6 +214,7 @@ class FilesActivity : Activity() {
             if (f.name == focusedName) toFocus = v
         }
         (toFocus ?: list.getChildAt(0))?.requestFocus()
+        updateFree(files)
 
         // Leer cada APK (nombre, versión, ícono) tarda: se hace aparte y la fila se completa al terminar.
         if (missing.isEmpty()) return
@@ -174,6 +232,7 @@ class FilesActivity : Activity() {
                     }
                 }
             }
+            runOnUiThread { if (gen == generation && !isDestroyed) updateFree(files) }
         }.apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
@@ -189,8 +248,8 @@ class FilesActivity : Activity() {
             val state = when (ch.kind) {
                 Store.Change.Kind.NEW -> ""
                 Store.Change.Kind.SAME -> "  ·  instalada"
-                Store.Change.Kind.UPDATE -> "  ·  actualización (tenés la ${ch.fromText})"
-                Store.Change.Kind.DOWNGRADE -> "  ·  versión anterior (tenés la ${ch.fromText})"
+                Store.Change.Kind.UPDATE -> "  ·  actualización (tenés ${ch.fromText})"
+                Store.Change.Kind.DOWNGRADE -> "  ·  anterior (tenés ${ch.fromText})"
             }
             l2.text = "v${apk.version}  ·  ${Ui.size(f.length())}$state"
         } else {

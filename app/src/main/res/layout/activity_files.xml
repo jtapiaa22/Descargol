@@ -53,6 +53,36 @@
         android:textColor="@color/text_dim"
         android:textSize="13sp" />
 
+    <!-- Aparece si hay APKs de apps que ya están instaladas: en TV Box el espacio es poco. -->
+    <LinearLayout
+        android:id="@+id/freeBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="10dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/freeText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/text"
+            android:textSize="14sp" />
+        <Button
+            android:id="@+id/btnFree"
+            style="@style/Btn.Primary"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginStart="12dp"
+            android:text="Liberar espacio" />
+    </LinearLayout>
+
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
