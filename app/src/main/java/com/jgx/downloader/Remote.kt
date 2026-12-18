@@ -22,6 +22,11 @@ import java.net.Socket
  * El celular la encuentra (o se escribe la IP a mano) y manda una línea JSON:
  *   {"v":1,"from":"Galaxy S9","input":"7696086"}  →  responde {"ok":true}
  * Lo recibido nunca se descarga solo: abre la vista previa y el usuario confirma en la tele.
+ *
+ * En el mismo puerto también contesta a un navegador (http://IP:47811): una página para pegar el código o el
+ * link, así se puede mandar desde un iPhone, una compu o un celular sin Descargol. La tele muestra un QR con
+ * esa dirección. Se distingue por la primera línea: el envío de Descargol empieza con "{", el navegador con
+ * "GET " o "POST ".
  */
 object Remote {
     const val PORT = 47811
@@ -94,7 +99,12 @@ object Remote {
             try {
                 s.use {
                     it.soTimeout = 5000
-                    val line = readLine(BufferedReader(InputStreamReader(it.getInputStream(), Charsets.UTF_8)))
+                    val r = BufferedReader(InputStreamReader(it.getInputStream(), Charsets.UTF_8))
+                    val line = readLine(r)
+                    if (line != null && (line.startsWith("GET ") || line.startsWith("POST "))) {
+                        web(it, r, line.trimEnd('\r'))
+                        return
+                    }
                     val o = try { JSONObject(line ?: "") } catch (_: Exception) { null }
                     val input = clean(o?.optString("input"))
                     val from = o?.optString("from")?.replace(Regex("[\\p{Cntrl}]"), "")?.trim()?.take(40)
@@ -109,6 +119,76 @@ object Remote {
                 }
             } catch (_: Exception) {
             }
+        }
+
+        // -------------------------------------------------------------- página web para cualquier celular
+
+        private fun web(s: Socket, r: BufferedReader, first: String) {
+            val method = first.substringBefore(' ')
+            val path = first.substringAfter(' ').substringBefore(' ')
+            var len = 0
+            var agent = ""
+            while (true) {
+                val h = readLine(r)?.trimEnd('\r') ?: return
+                if (h.isEmpty()) break
+                val k = h.substringBefore(':').trim().lowercase()
+                val v = h.substringAfter(':', "").trim()
+                if (k == "content-length") len = v.toIntOrNull() ?: -1
+                if (k == "user-agent") agent = v
+            }
+            val out = s.getOutputStream()
+            if (method == "POST") {
+                if (len !in 0..MAX_LINE) return reply(out, "413 Payload Too Large", "")
+                // El formulario llega como "t=..." (urlencoded: solo caracteres ASCII, así que bytes = caracteres).
+                val buf = CharArray(len)
+                var n = 0
+                while (n < len) { val k = r.read(buf, n, len - n); if (k < 0) break; n += k }
+                val t = String(buf, 0, n).split('&').firstOrNull { it.startsWith("t=") }?.substring(2)
+                val input = clean(t?.let { try { java.net.URLDecoder.decode(it, "UTF-8") } catch (_: Exception) { null } })
+                // La respuesta va en el mismo envío (sin redirigir): al recibir, la tele abre la vista previa y deja
+                // de escuchar, así que un segundo pedido del navegador ya no tendría quién lo atienda.
+                reply(out, "200 OK", page(if (input != null) "ok" else "mal"))
+                if (input != null) main.post { if (server != null) onReceive(input, browser(agent)) }
+                return
+            }
+            if (path.substringBefore('?') != "/") return reply(out, "404 Not Found", "")
+            reply(out, "200 OK", page(""))
+        }
+
+        private fun reply(out: java.io.OutputStream, status: String, body: String) {
+            val b = body.toByteArray(Charsets.UTF_8)
+            out.write(("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${b.size}\r\n" +
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
+            out.write(b)
+            out.flush()
+        }
+
+        private fun browser(agent: String) = when {
+            "iPhone" in agent -> "un iPhone"
+            "iPad" in agent -> "un iPad"
+            "Android" in agent -> "un celular Android"
+            else -> "un navegador"
+        }
+
+        private fun page(result: String): String {
+            val tv = deviceName().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            val msg = when (result) {
+                "ok" -> "<p class=ok>¡Listo! Mirá la tele y confirmá ahí la descarga. Para mandar otro, la tele tiene que " +
+                    "estar en la pantalla principal de Descargol.</p>"
+                "mal" -> "<p class=err>Eso no parece un código ni un link. Probá de nuevo.</p>"
+                else -> ""
+            }
+            return "<!doctype html><html lang=es><meta charset=utf-8>" +
+                "<meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Descargol</title><style>" +
+                "body{font:17px system-ui,sans-serif;background:#0a0f1e;color:#e8ecf6;margin:0;padding:28px 20px}" +
+                "main{max-width:420px;margin:auto}h1{font-size:23px;margin:0 0 6px}p{color:#9aa4bd;margin:0}" +
+                "input,button{box-sizing:border-box;width:100%;font:inherit;font-size:18px;padding:15px;border-radius:14px;margin-top:18px}" +
+                "input{background:#141c36;color:#fff;border:1px solid #2c3a66}" +
+                "button{background:#2f6bff;color:#fff;border:0;font-weight:600}.ok{color:#4ade80;margin-top:18px}.err{color:#f87171;margin-top:18px}" +
+                "</style><main><h1>Enviar a la tele</h1><p>$tv · Descargol</p>$msg" +
+                "<form method=post action=/><input name=t placeholder=\"Código o link\" autocomplete=off autocapitalize=off " +
+                "autocorrect=off spellcheck=false required><button>Enviar a la tele</button></form>" +
+                "<p style=\"margin-top:22px;font-size:14px\">Después confirmás la descarga en la tele.</p></main></html>"
         }
 
         private fun readLine(r: BufferedReader): String? {

@@ -273,19 +273,32 @@
                     android:textColor="@color/text_dim"
                     android:textSize="14sp" />
 
-                <TextView
-                    android:id="@+id/remoteHint"
+                <!-- Tele: QR para mandar códigos o links desde cualquier celular (también iPhone). -->
+                <LinearLayout
+                    android:id="@+id/remoteBox"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="22dp"
                     android:background="@drawable/bg_item"
-                    android:drawableStart="@drawable/ic_tv"
-                    android:drawablePadding="14dp"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:padding="14dp"
-                    android:textColor="@color/text_dim"
-                    android:textSize="14sp"
-                    android:visibility="gone" />
+                    android:visibility="gone">
+                    <ImageView
+                        android:id="@+id/remoteQr"
+                        android:layout_width="150dp"
+                        android:layout_height="150dp"
+                        android:contentDescription="Código QR para mandar un link desde el celular"
+                        android:scaleType="center" />
+                    <TextView
+                        android:id="@+id/remoteHint"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="18dp"
+                        android:layout_weight="1"
+                        android:textColor="@color/text_dim"
+                        android:textSize="14sp" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

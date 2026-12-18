@@ -15,6 +15,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -41,6 +42,10 @@ class MainActivity : Activity() {
 
     private var receiver: Remote.Receiver? = null
     private var remoteHint: TextView? = null
+    private var remoteBox: View? = null
+    private var remoteQr: ImageView? = null
+    /** Dirección del QR que se muestra: se rehace solo si cambia la IP. */
+    private var qrUrl: String? = null
 
     private val code = StringBuilder()
     private var urlMode = false
@@ -94,6 +99,8 @@ class MainActivity : Activity() {
             btnSend.setOnClickListener { sendToTv() }
         } else {
             remoteHint = findViewById(R.id.remoteHint)
+            remoteBox = findViewById(R.id.remoteBox)
+            remoteQr = findViewById(R.id.remoteQr)
             receiver = Remote.Receiver(this) { input, from -> onRemote(input, from) }
         }
 
@@ -184,8 +191,8 @@ class MainActivity : Activity() {
         receiver?.let {
             it.start()
             val ip = Remote.localIp()
-            remoteHint?.visibility = if (ip != null) View.VISIBLE else View.GONE
-            remoteHint?.text = "¿Lo tenés en el celular? Abrí Descargol en el teléfono y tocá «Enviar a la tele».  IP de esta tele: $ip"
+            remoteBox?.visibility = if (ip != null) View.VISIBLE else View.GONE
+            if (ip != null) showQr("http://$ip:${Remote.PORT}")
         }
     }
 
@@ -195,6 +202,23 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ envío celular → tele
+
+    private fun showQr(url: String) {
+        if (url == qrUrl) return
+        qrUrl = url
+        val box = Ui.dp(this, 150)
+        // Módulos de píxeles enteros (sin suavizar) para que la cámara lo lea bien en cualquier tele.
+        val modules = (Qr.encode(url)?.size ?: 25) + 8
+        val bmp = Qr.bitmap(url, maxOf(1, box / modules))
+        remoteQr?.setImageBitmap(bmp)
+        remoteQr?.visibility = if (bmp != null) View.VISIBLE else View.GONE
+        val text = android.text.SpannableStringBuilder()
+        text.append("Mandá un link desde cualquier celular, también iPhone", android.text.style.ForegroundColorSpan(getColor(R.color.text)), 0)
+        text.append("\n\nEscaneá el código con la cámara y pegá ahí el link o el código. O entrá a ")
+        text.append(url.removePrefix("http://"), android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0)
+        text.append(" desde el navegador.\n\nCon Descargol en el teléfono también podés tocar «Enviar a la tele».")
+        remoteHint?.text = text
+    }
 
     /** La tele recibió un código: lo muestra y abre la vista previa (nunca descarga sola). */
     private var lastRemote = 0L
