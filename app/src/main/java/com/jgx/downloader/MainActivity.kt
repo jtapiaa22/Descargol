@@ -110,6 +110,14 @@ class MainActivity : Activity() {
         tabCode.setOnClickListener { setMode(false) }
         tabUrl.setOnClickListener { setMode(true) }
         findViewById<Button>(R.id.btnGo).setOnClickListener { go() }
+        // Igual que la tecla de borrar del código: un toque borra una letra, mantener presionado borra todo.
+        val btnUrlErase = findViewById<Button>(R.id.btnUrlErase)
+        btnUrlErase.setOnClickListener {
+            urlInput.setText(urlInput.text.dropLast(1))
+            urlInput.setSelection(urlInput.length())
+        }
+        btnUrlErase.setOnLongClickListener { urlInput.setText(""); true }
+        Ui.zoomOnFocus(btnUrlErase)
         urlInput.setOnEditorActionListener { _, id, ev ->
             if (id == EditorInfo.IME_ACTION_GO || id == EditorInfo.IME_ACTION_DONE ||
                 ev?.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_UP) {

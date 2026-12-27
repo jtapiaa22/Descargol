@@ -158,6 +158,7 @@
 
                 <LinearLayout
                     android:id="@+id/urlBox"
+                    android:clipChildren="false"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
@@ -178,13 +179,30 @@
                         android:textColor="@color/text"
                         android:textColorHint="#3D4A70"
                         android:textSize="17sp" />
-                    <Button
-                        android:id="@+id/btnGo"
-                        style="@style/Btn.Primary"
+                    <LinearLayout
                         android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:drawableStart="@drawable/ic_download"
-                        android:text="Descargar" />
+                        android:clipChildren="false"
+                        android:orientation="horizontal">
+                        <Button
+                            android:id="@+id/btnGo"
+                            style="@style/Btn.Primary"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:drawableStart="@drawable/ic_download"
+                            android:text="Descargar" />
+                        <!-- Al lado de Descargar y no del campo: con el control remoto, salir del campo hacia la
+                             derecha obliga a recorrer todo el enlace letra por letra. -->
+                        <Button
+                            android:id="@+id/btnUrlErase"
+                            style="@style/Btn"
+                            android:layout_width="72dp"
+                            android:layout_marginStart="12dp"
+                            android:contentDescription="Borrar"
+                            android:foreground="@drawable/ic_backspace"
+                            android:foregroundGravity="center" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
